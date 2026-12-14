@@ -140,6 +140,10 @@ jobs:
           if ! grep -q 'CONFIG_XNU_NATIVE_ARCH_TIMER' UniXNU-uke/configs/bootstrap_defconfig; then
             printf '# CONFIG_XNU_NATIVE_ARCH_TIMER is not set\n' >> UniXNU-uke/configs/bootstrap_defconfig
           fi
+          # The kernel script only builds the archive link line (including
+          # XNU_EXTRA_LD_ARCHIVES, which carries the bring-up stub) when the
+          # source corecrypto provider is on. Its archive is built in this pass.
+          printf 'CONFIG_XNU_SOURCE_CORECRYPTO14=y\n' >> UniXNU-uke/configs/bootstrap_defconfig
           # The local-only seeds (root policies, GPU and TA firmware) are
           # absent. Build the subset whose inputs are reproducible from the
           # pinned sources and keep the rest out of the kernel link; the

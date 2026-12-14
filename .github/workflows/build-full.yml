@@ -168,7 +168,7 @@ jobs:
           tree = Path(sys.argv[1]).resolve()
           out = Path(os.environ['GITHUB_WORKSPACE']) / 'bringup-stub'
           out.mkdir(parents=True, exist_ok=True)
-          record = json.loads((tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text())
+          record = json.loads((tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
           source = out / 'BringUpStubs.c'
           source.write_text('''#include <stdint.h>
           void uke_boot_stage(const char *text) { (void)text; }

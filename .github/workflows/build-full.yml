@@ -140,6 +140,20 @@ jobs:
           if ! grep -q 'CONFIG_XNU_NATIVE_ARCH_TIMER' UniXNU-uke/configs/bootstrap_defconfig; then
             printf '# CONFIG_XNU_NATIVE_ARCH_TIMER is not set\n' >> UniXNU-uke/configs/bootstrap_defconfig
           fi
+          # The source-storage archive needs the signed OS/SystemOS root policies,
+          # which are local-only device seeds. Build without it: the kernel's
+          # weak source-storage hook is then satisfied by the package's
+          # no-source-storage stub (UfsDpuStubs.c, compiled by the display
+          # archive when libShengSourceStorage.a is absent).
+          perl -pi -e 's/"ShengUfs", //' UniXNU-uke/board.toml
+          perl -pi -e 's/^\s*"component:ShengUfs",\n//' UniXNU-uke/board.toml
+          cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
+
+/* Bring-up build without the source storage (ShengUfs): bsd_init reaches this
+ * hook through a weak import, which the chained-fixup prelink refuses unless a
+ * force-loaded archive defines it outright. */
+void native_source_storage_start(void) {}
+EOF
       - name: Bootstrap kernel and prelinked candidate
         working-directory: UniXNU
         # CONFIG_XNU_BUILD_ARCHIVES is unset in bootstrap_defconfig, so this

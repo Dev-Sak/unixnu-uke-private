@@ -29,6 +29,30 @@ name: build-uke-kernel
 # restore-key that could fall back to a different patch state.
 
 on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: 'Device defconfig to build'
+        required: false
+        default: 'uke-full_defconfig'
+
+concurrency:
+  group: build-uke-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The cache key is the source identity: fork commit, patch set, archive
+  # sources, board/config and this workflow. A patch change must miss the
+  # cache and start from a clean tree; no restore-key may fall back to a
+  # different patch state.
+  CACHE_SCHEMA: v6
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
   full:
     runs-on: macos-latest
     timeout-minutes: 240
@@ -40,6 +64,8 @@ on:
       - name: Check out the device repository
         uses: actions/checkout@v4
         with:
+          repository: Allenwdk/UniXNU-uke
+          ref: main
           path: UniXNU-uke
 
       - name: Check out UniXNU

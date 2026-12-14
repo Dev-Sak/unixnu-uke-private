@@ -162,6 +162,24 @@ jobs:
           # headers (the display archive consumes the votes header) and drop
           # the two GPU archives, which this kernel never links.
           perl -pi -e 's/"prepare-uke-gmu\.py"/"prepare-uke-gmu.py --force"/; s/^\s*"build-adreno740-kits\.py",\n//; s/^\s*"build-adreno740-accelerator\.py",\n//' UniXNU-uke/board.toml
+          # The keyboard auth TA seed (devauth.*) is not in this environment.
+          # Keep the build going with a zero placeholder; the keyboard cover
+          # auth path is not qualified by this artifact.
+          cat >> UniXNU-uke/scripts/keyboard-auth-assets.py <<'EOF'
+
+          _generate_with_seed = generate
+          def generate(device, output):
+              try:
+                  return _generate_with_seed(device, output)
+              except (FileNotFoundError, ValueError):
+                  print('Keyboard auth TA seed absent; embedding a zero placeholder')
+                  output.write_text('#include <stdint.h>\n'
+                                    'const uint32_t uke_devauth_mdt_size=0;\n'
+                                    'const uint32_t uke_devauth_image_size=4096;\n'
+                                    'const uint8_t uke_devauth_image[] __attribute__((section("__DATA_CONST,__const")))={'
+                                    + ','.join(['0'] * 4096) + '};\n')
+                  return {'bytes': 4096, 'mdt_bytes': 0, 'sha256': '', 'files': {}}
+          EOF
           cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
 
           /* Bring-up build without the source storage (ShengUfs): bsd_init reaches this

@@ -133,6 +133,13 @@ jobs:
         run: |
           perl -pi -e 's/^root_policies.*\n//' UniXNU-uke/board.toml
           perl -pi -e 's/^CONFIG_XNU_OWNER_CACHE_MOUNT=y/# CONFIG_XNU_OWNER_CACHE_MOUNT is not set/; s/^CONFIG_XNU_OWNER_CACHE_STARTUP=y/# CONFIG_XNU_OWNER_CACHE_STARTUP is not set/; s/^CONFIG_XNU_OWNER_UNION_SYSTEMOS=y/# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set/; s/^CONFIG_XNU_OWNER_DATA_MOUNT=y/# CONFIG_XNU_OWNER_DATA_MOUNT is not set/; s/^CONFIG_XNU_OWNER_BOOT_MANIFEST=y/# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set/;' UniXNU-uke/configs/uke-full_defconfig
+          # The arm64e arch profile enables the architectural timer entry, but
+          # the bootstrap pass deliberately builds without ArmCpu, and the
+          # kernel script refuses that combination. The bootstrap kernel does
+          # not need the native timer entry.
+          if ! grep -q 'CONFIG_XNU_NATIVE_ARCH_TIMER' UniXNU-uke/configs/bootstrap_defconfig; then
+            printf '# CONFIG_XNU_NATIVE_ARCH_TIMER is not set\n' >> UniXNU-uke/configs/bootstrap_defconfig
+          fi
       - name: Bootstrap kernel and prelinked candidate
         working-directory: UniXNU
         # CONFIG_XNU_BUILD_ARCHIVES is unset in bootstrap_defconfig, so this

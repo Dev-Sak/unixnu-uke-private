@@ -165,8 +165,8 @@ jobs:
           # The core's Ath12kWifi submodule shadows the device feed pin, and
           # that submodule revision has no prepare-ath11k.py. Resolve the
           # device-pinned Ath11kWifi source locally instead.
-          git clone --quiet https://github.com/Allenwdk/Ath11kWifi.git ../ath11k-source
-          git -C ../ath11k-source checkout --quiet 122631d048186a7a15c18421b6f7ab1e4d4ff11a
+          git clone --quiet https://github.com/Allenwdk/Ath11kWifi.git ath11k-source
+          git -C ath11k-source checkout --quiet 122631d048186a7a15c18421b6f7ab1e4d4ff11a
           perl -0pi -e 's/(name = "Ath12kWifi"\nkind = "driver"\n)/$1local = "..\/ath11k-source"\n/' UniXNU-uke/feeds.toml
           # The keyboard auth TA seed (devauth.*) is not in this environment.
           # Keep the build going with a zero placeholder; the keyboard cover

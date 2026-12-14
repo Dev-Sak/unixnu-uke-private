@@ -147,6 +147,15 @@ jobs:
           # archive when libShengSourceStorage.a is absent).
           perl -pi -e 's/"ShengUfs", //' UniXNU-uke/board.toml
           perl -pi -e 's/^\s*"component:ShengUfs",\n//' UniXNU-uke/board.toml
+          # The kernel link would force-load the missing libShengUfs.a when
+          # NativeUfs is on; the bring-up build leaves it to the display
+          # archive's stub instead.
+          perl -pi -e 's/^CONFIG_XNU_NATIVE_UFS=y/# CONFIG_XNU_NATIVE_UFS is not set/' UniXNU-uke/configs/uke-full_defconfig
+          # The bootstrap kernel does not enable the legacy display, but the
+          # unconditional uke boot-stage hooks live in its archive.
+          if ! grep -q 'CONFIG_XNU_EXTRA_LD_ARCHIVES' UniXNU-uke/configs/bootstrap_defconfig; then
+            printf '%s\n' 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/native-legacy-display/libNativeLegacyDisplay.late.a"' >> UniXNU-uke/configs/bootstrap_defconfig
+          fi
           cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
 
           /* Bring-up build without the source storage (ShengUfs): bsd_init reaches this

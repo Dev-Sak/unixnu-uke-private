@@ -162,6 +162,12 @@ jobs:
           # headers (the display archive consumes the votes header) and drop
           # the two GPU archives, which this kernel never links.
           perl -pi -e 's/"prepare-uke-gmu\.py"/"prepare-uke-gmu.py --force"/; s/^\s*"build-adreno740-kits\.py",\n//; s/^\s*"build-adreno740-accelerator\.py",\n//' UniXNU-uke/board.toml
+          # The core's Ath12kWifi submodule shadows the device feed pin, and
+          # that submodule revision has no prepare-ath11k.py. Resolve the
+          # device-pinned Ath11kWifi source locally instead.
+          git clone --quiet https://github.com/Allenwdk/Ath11kWifi.git ../ath11k-source
+          git -C ../ath11k-source checkout --quiet 122631d048186a7a15c18421b6f7ab1e4d4ff11a
+          perl -0pi -e 's/(name = "Ath12kWifi"\nkind = "driver"\n)/$1local = "..\/ath11k-source"\n/' UniXNU-uke/feeds.toml
           # The keyboard auth TA seed (devauth.*) is not in this environment.
           # Keep the build going with a zero placeholder; the keyboard cover
           # auth path is not qualified by this artifact.

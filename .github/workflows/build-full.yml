@@ -149,11 +149,11 @@ jobs:
           perl -pi -e 's/^\s*"component:ShengUfs",\n//' UniXNU-uke/board.toml
           cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
 
-/* Bring-up build without the source storage (ShengUfs): bsd_init reaches this
- * hook through a weak import, which the chained-fixup prelink refuses unless a
- * force-loaded archive defines it outright. */
-void native_source_storage_start(void) {}
-EOF
+          /* Bring-up build without the source storage (ShengUfs): bsd_init reaches this
+           * hook through a weak import, which the chained-fixup prelink refuses unless a
+           * force-loaded archive defines it outright. */
+          void native_source_storage_start(void) {}
+          EOF
       - name: Bootstrap kernel and prelinked candidate
         working-directory: UniXNU
         # CONFIG_XNU_BUILD_ARCHIVES is unset in bootstrap_defconfig, so this

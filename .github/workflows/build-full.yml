@@ -132,6 +132,9 @@ jobs:
       - name: Bring-up overrides
         run: |
           perl -pi -e 's/^root_policies.*\n//' UniXNU-uke/board.toml
+          # The fileset reference is a local-only Apple-derived input; the
+          # prelink keeps --allow-missing for unmatched calls.
+          perl -pi -e 's/"--fileset-reference", "[^"]*", //' UniXNU-uke/board.toml
           perl -pi -e 's/^CONFIG_XNU_OWNER_CACHE_MOUNT=y/# CONFIG_XNU_OWNER_CACHE_MOUNT is not set/; s/^CONFIG_XNU_OWNER_CACHE_STARTUP=y/# CONFIG_XNU_OWNER_CACHE_STARTUP is not set/; s/^CONFIG_XNU_OWNER_UNION_SYSTEMOS=y/# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set/; s/^CONFIG_XNU_OWNER_DATA_MOUNT=y/# CONFIG_XNU_OWNER_DATA_MOUNT is not set/; s/^CONFIG_XNU_OWNER_BOOT_MANIFEST=y/# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set/;' UniXNU-uke/configs/uke-full_defconfig
           # The arm64e arch profile enables the architectural timer entry, but
           # the bootstrap pass deliberately builds without ArmCpu, and the

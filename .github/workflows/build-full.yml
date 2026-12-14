@@ -156,6 +156,12 @@ jobs:
           if ! grep -q 'CONFIG_XNU_EXTRA_LD_ARCHIVES' UniXNU-uke/configs/bootstrap_defconfig; then
             printf '%s\n' 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/native-legacy-display/libNativeLegacyDisplay.late.a"' >> UniXNU-uke/configs/bootstrap_defconfig
           fi
+          # NATIVE_ADRENO is off, but the board archive list still runs the GPU
+          # builders: the GMU header generator skips itself and the kit builder
+          # then needs firmware that is not in this environment. Generate the
+          # headers (the display archive consumes the votes header) and drop
+          # the two GPU archives, which this kernel never links.
+          perl -pi -e 's/"prepare-uke-gmu\.py"/"prepare-uke-gmu.py --force"/; s/^\s*"build-adreno740-kits\.py",\n//; s/^\s*"build-adreno740-accelerator\.py",\n//' UniXNU-uke/board.toml
           cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
 
           /* Bring-up build without the source storage (ShengUfs): bsd_init reaches this

@@ -140,66 +140,78 @@ jobs:
           if ! grep -q 'CONFIG_XNU_NATIVE_ARCH_TIMER' UniXNU-uke/configs/bootstrap_defconfig; then
             printf '# CONFIG_XNU_NATIVE_ARCH_TIMER is not set\n' >> UniXNU-uke/configs/bootstrap_defconfig
           fi
-          # The source-storage archive needs the signed OS/SystemOS root policies,
-          # which are local-only device seeds. Build without it: the kernel's
-          # weak source-storage hook is then satisfied by the package's
-          # no-source-storage stub (UfsDpuStubs.c, compiled by the display
-          # archive when libShengSourceStorage.a is absent).
-          perl -pi -e 's/"ShengUfs", //' UniXNU-uke/board.toml
-          perl -pi -e 's/^\s*"component:ShengUfs",\n//' UniXNU-uke/board.toml
-          # The kernel link would force-load the missing libShengUfs.a when
-          # NativeUfs is on; the bring-up build leaves it to the display
-          # archive's stub instead.
-          perl -pi -e 's/^CONFIG_XNU_NATIVE_UFS=y/# CONFIG_XNU_NATIVE_UFS is not set/' UniXNU-uke/configs/uke-full_defconfig
-          # The bootstrap kernel does not enable the legacy display, but the
-          # unconditional uke boot-stage hooks live in its archive.
-          if ! grep -q 'CONFIG_XNU_EXTRA_LD_ARCHIVES' UniXNU-uke/configs/bootstrap_defconfig; then
-            printf '%s\n' 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/native-legacy-display/libNativeLegacyDisplay.late.a"' >> UniXNU-uke/configs/bootstrap_defconfig
-          fi
+          # The local-only seeds (root policies, GPU and TA firmware) are
+          # absent. Build the subset whose inputs are reproducible from the
+          # pinned sources and keep the rest out of the kernel link; the
+          # removed pieces' unconditional hooks get no-op stubs below.
+          perl -pi -e 's/^CONFIG_XNU_NATIVE_UFS=y/# CONFIG_XNU_NATIVE_UFS is not set/; s/^CONFIG_XNU_SOURCE_MOCKFS=y/# CONFIG_XNU_SOURCE_MOCKFS is not set/; s/^CONFIG_XNU_SHENG_PMGR=y/# CONFIG_XNU_SHENG_PMGR is not set/; s/^CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y/# CONFIG_XNU_NATIVE_LEGACY_DISPLAY is not set/;' UniXNU-uke/configs/uke-full_defconfig
+          # The source-storage and display archives need local-only signed
+          # policies and device firmware; their components leave the board.
+          perl -pi -e 's/"ShengUfs", //; s/"QcomIris", //; s/"NativeFocusPenPro",\n//' UniXNU-uke/board.toml
+          perl -pi -e 's/^\s*"component:ShengUfs",\n//; s/^\s*"build-native-legacy-display-27\.py",\n//' UniXNU-uke/board.toml
+          perl -pi -e 's/^NativeFocusPenPro = .*\n//; s/^QcomIris = .*\n//' UniXNU-uke/board.toml
           # NATIVE_ADRENO is off, but the board archive list still runs the GPU
           # builders: the GMU header generator skips itself and the kit builder
           # then needs firmware that is not in this environment. Generate the
-          # headers (the display archive consumes the votes header) and drop
-          # the two GPU archives, which this kernel never links.
+          # headers and drop the two GPU archives, which this kernel never links.
           perl -pi -e 's/"prepare-uke-gmu\.py"/"prepare-uke-gmu.py --force"/; s/^\s*"build-adreno740-kits\.py",\n//; s/^\s*"build-adreno740-accelerator\.py",\n//' UniXNU-uke/board.toml
-          # The core's Ath12kWifi submodule shadows the device feed pin, and
-          # that submodule revision has no prepare-ath11k.py. Resolve the
-          # device-pinned Ath11kWifi source locally instead.
-          git clone --quiet https://github.com/Allenwdk/Ath11kWifi.git ath11k-source
-          git -C ath11k-source checkout --quiet 122631d048186a7a15c18421b6f7ab1e4d4ff11a
-          perl -0pi -e 's/(name = "Ath12kWifi"\nkind = "driver"\n)/$1local = "..\/ath11k-source"\n/' UniXNU-uke/feeds.toml
-          # The keyboard auth TA seed (devauth.*) is not in this environment.
-          # Keep the build going with a zero placeholder; the keyboard cover
-          # auth path is not qualified by this artifact.
-          cat >> UniXNU-uke/scripts/keyboard-auth-assets.py <<'EOF'
+          # The removed hooks are weak imports, which the chained-fixup
+          # prelink refuses unless a force-loaded archive defines them. The
+          # stub archive is compiled from the kernel's own compile records.
+          stub="$PWD/bringup-stub/libBringUpStub.a"
+          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/bootstrap_defconfig
+          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/uke-full_defconfig
+          cat > make-bringup-stub.py <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
 
-          _generate_with_seed = generate
-          def generate(device, output):
-              try:
-                  return _generate_with_seed(device, output)
-              except (FileNotFoundError, ValueError):
-                  print('Keyboard auth TA seed absent; embedding a zero placeholder')
-                  output.write_text('#include <stdint.h>\n'
-                                    'const uint32_t uke_devauth_mdt_size=0;\n'
-                                    'const uint32_t uke_devauth_image_size=4096;\n'
-                                    'const uint8_t uke_devauth_image[] __attribute__((section("__DATA_CONST,__const")))={'
-                                    + ','.join(['0'] * 4096) + '};\n')
-                  return {'bytes': 4096, 'mdt_bytes': 0, 'sha256': '', 'files': {}}
-          EOF
-          cat >> UniXNU-uke/package/UfsDpuStubs.c <<'EOF'
-
-          /* Bring-up build without the source storage (ShengUfs): bsd_init reaches this
-           * hook through a weak import, which the chained-fixup prelink refuses unless a
-           * force-loaded archive defines it outright. */
+          tree = Path(sys.argv[1]).resolve()
+          out = Path(os.environ['GITHUB_WORKSPACE']) / 'bringup-stub'
+          out.mkdir(parents=True, exist_ok=True)
+          record = json.loads((tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text())
+          source = out / 'BringUpStubs.c'
+          source.write_text('''#include <stdint.h>
+          void uke_boot_stage(const char *text) { (void)text; }
+          void uke_boot_stage_unbind(void) {}
+          void uke_boot_stage_bind(uintptr_t frame, unsigned width, unsigned height, unsigned stride, unsigned depth) {
+              (void)frame; (void)width; (void)height; (void)stride; (void)depth;
+          }
+          _Bool uke_platform_sleep_ready(void) { return 0; }
           void native_source_storage_start(void) {}
-          EOF
+          ''')
+          obj = out / 'BringUpStubs.o'
+          arguments = record['arguments']
+          command, index = [arguments[0]], 1
+          while index < len(arguments):
+              value = arguments[index]
+              if value == record['file']:
+                  command.append(str(source))
+              elif value == '-o':
+                  command += ['-o', str(obj)]
+                  index += 1
+              elif value in ('-MF', '-MT', '-MQ', '-MJ'):
+                  index += 1
+              elif value in ('-MD', '-MMD', '-MP'):
+                  pass
+              elif value == '-Xclang' and arguments[index + 1].startswith('-W'):
+                  index += 1
+              elif not value.startswith('-W'):
+                  command.append(value)
+              index += 1
+          subprocess.run(command, cwd=record['directory'], check=True)
+          subprocess.run(['xcrun', 'ar', 'rcs', str(out / 'libBringUpStub.a'), str(obj)], check=True)
+          print('bring-up stub archive:', out / 'libBringUpStub.a')
+          PY
       - name: Bootstrap kernel and prelinked candidate
         working-directory: UniXNU
-        # CONFIG_XNU_BUILD_ARCHIVES is unset in bootstrap_defconfig, so this
-        # pass only produces the compile records and the prelinked candidate.
+        # The first link runs before the bring-up stub archive exists; compile
+        # the stub from the records it leaves and link again.
         run: |
           ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-uke
-          ./unixnu build kernel -D ../UniXNU-uke
+          if ! ./unixnu build kernel -D ../UniXNU-uke; then
+            python3 ../make-bringup-stub.py "$(ls -d out/uke/*/bootstrap/tree)"
+            ./unixnu build kernel -D ../UniXNU-uke
+          fi
           test -f out/uke/kernel/kernel.macho
           test -f out/uke/kernel/kernel.json
           mkdir -p out/uke/tree/build/native-prelink
@@ -256,12 +268,17 @@ jobs:
         working-directory: UniXNU
         # CONFIG_XNU_BUILD_ARCHIVES turns on the board archive list in
         # board.toml: corecrypto, ArmDTPlatform, ArmCpu, NativeAES with the
-        # recorded original bindings, the public storage headers, the NativeUfs
-        # bring-up transport, mockfs, PMGR, pthread and the legacy display.
+        # recorded original bindings, the public storage headers, mockfs, PMGR,
+        # pthread and the legacy display. The bring-up subset keeps the ones
+        # whose inputs are reproducible here.
         run: |
-          ./unixnu defconfig "${{ github.event.inputs.defconfig || 'uke-full_defconfig' }}" -D ../UniXNU-uke
+          config="${{ github.event.inputs.defconfig || 'uke-full_defconfig' }}"
+          ./unixnu defconfig "$config" -D ../UniXNU-uke
           ./unixnu status
-          ./unixnu build kernel -D ../UniXNU-uke
+          if ! ./unixnu build kernel -D ../UniXNU-uke; then
+            python3 ../make-bringup-stub.py "$(ls -d out/uke/*/${config%_defconfig}/tree)"
+            ./unixnu build kernel -D ../UniXNU-uke
+          fi
 
       - name: Record the result
         working-directory: UniXNU

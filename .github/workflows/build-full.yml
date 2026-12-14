@@ -182,6 +182,15 @@ jobs:
           }
           _Bool uke_platform_sleep_ready(void) { return 0; }
           void native_source_storage_start(void) {}
+          volatile uint32_t boot_log_rounds;
+          volatile uint64_t boot_flight_cpu_status[512];
+          unsigned char boot_flight_worker_stack[65536];
+          int native_adreno_finish_external(void) { return 0; }
+          int native_adreno_preflight_ready(void) { return 0; }
+          int native_adreno_prepare_external(void) { return 0; }
+          void native_legacy_method_trace(void) {}
+          void *source_corecrypto14_original(void) { return 0; }
+          int source_corecrypto14_start_once(void) { return 0; }
           ''')
           obj = out / 'BringUpStubs.o'
           arguments = record['arguments']

@@ -118,11 +118,15 @@ jobs:
 
       - name: Download the existing full kernel (run 49438495723)
         # Same-repo artifact (uke-kernel-full); no kernel compile in this run.
-        uses: actions/download-artifact@v4
-        with:
-          name: uke-kernel-full
-          run-id: "49438495723"
-          path: UniXNU/out/uke/kernel
+        # The artifact action cannot see another run's artifact here, the gh
+        # CLI with the PAT can.
+        env:
+          GH_TOKEN: ${{ secrets.UKE_PAT }}
+        run: |
+          gh run download 49438495723 -R Dev-Sak/unixnu-uke-private -n uke-kernel-full -D UniXNU/out/uke/kernel
+          test -f UniXNU/out/uke/kernel/kernel.macho
+          test "$(shasum -a 256 UniXNU/out/uke/kernel/kernel.macho | awk '{print $1}')" = \
+            "56a76fe2e3c0e98819ece2390c1ca810cb8f4c0d67f6bb7114fc94579377306a"
 
       - name: Stage downloaded kernel into the uke-full work tree
         working-directory: UniXNU

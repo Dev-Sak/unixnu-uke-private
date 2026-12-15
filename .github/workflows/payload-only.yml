@@ -1,0 +1,189 @@
+name: build-uke-payload-only
+
+# ONE last payload-only macOS run: reuse the kernel artifact and the part1
+# checkpoint (Data seed + trust bundle), then payload + boot image.
+# No kernel compile, no OS fetch.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-uke-payload-only-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  payload:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOST_COMPAT_CFLAGS: ''
+      HOST_COMPAT_LIBS: ''
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-uke
+          ref: main
+          path: UniXNU-uke
+
+      - name: Check out the UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: Dev-Sak/unixnu-uke-private
+          ref: main
+          path: UniXNU
+
+      - name: Restore the Homebrew downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-${{ runner.os }}-${{ hashFiles('UniXNU-uke/.github/workflows/build-kernel.yml') }}
+          restore-keys: brew-${{ runner.os }}-
+
+      - name: Install the host tools (lld is a separate formula)
+        run: |
+          sw_vers; uname -m; xcodebuild -version | head -n 1
+          brew install llvm lld mtools dtc unifdef
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
+      - name: Bring-up overrides
+        run: |
+          perl -pi -e 's/^last_lba = .*/last_lba = 0x1d497fa/' UniXNU-uke/board.toml
+          perl -pi -e 's/^root_policies.*\n//; s/^\s*"native-source-storage=1",\n//; s/^\s*"component:ShengUfs",\n//; s/"ShengUfs", //' UniXNU-uke/board.toml
+          perl -pi -e 's/^ssc_assets.*\n//; s/^ssc_assets_sha256.*\n//' UniXNU-uke/board.toml
+          for cfg in UniXNU-uke/configs/*_defconfig; do
+            [ -f "$cfg" ] || continue
+            perl -pi -e 's/^CONFIG_XNU_SOURCE_STORAGE=y/# CONFIG_XNU_SOURCE_STORAGE is not set/' "$cfg"
+          done
+          grep -q '^last_lba = 0x1d497fa' UniXNU-uke/board.toml
+          ! grep -q '^root_policies' UniXNU-uke/board.toml
+          ! grep -q '"native-source-storage=1"' UniXNU-uke/board.toml
+
+      - name: Download the kernel and part1 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.UKE_PAT }}
+        run: |
+          gh run download 49438495723 -R Dev-Sak/unixnu-uke-private -n uke-kernel-full -D UniXNU/out/uke/kernel
+          test "$(shasum -a 256 UniXNU/out/uke/kernel/kernel.macho | awk '{print $1}')" = \
+            "56a76fe2e3c0e98819ece2390c1ca810cb8f4c0d67f6bb7114fc94579377306a"
+          mkdir -p UniXNU/build/owner-data-fixture
+          gh run download 49446273504 -R Dev-Sak/unixnu-uke-private -n uke-light-part1 -D UniXNU/build/owner-data-fixture
+          ls -l UniXNU/build/owner-data-fixture/
+
+      - name: Stage the kernel in the uke-full work tree
+        working-directory: UniXNU
+        run: |
+          ./unixnu defconfig uke-full_defconfig -D ../UniXNU-uke
+          work=$(ls -d out/uke/*/uke-full)
+          mkdir -p "$work/kernel"
+          cp out/uke/kernel/kernel.macho "$work/kernel/kernel.macho"
+          cp out/uke/kernel/kernel.json "$work/kernel/kernel.json"
+
+      - name: Ensure TianoCompress
+        working-directory: UniXNU
+        run: |
+          ./unixnu fetch edk2 -D ../UniXNU-uke
+          expected_edk2=cfb93724a06ff86ff5ba971413368a7809ee42a5
+          edk2=""
+          for d in out/feeds/mu_basecore-*; do
+            [ -d "$d" ] || continue
+            [ "$(git -C "$d" rev-parse HEAD 2>/dev/null || true)" = "$expected_edk2" ] || continue
+            edk2=$d
+            break
+          done
+          test -n "$edk2"
+          bin=$edk2/BaseTools/Source/C/bin/TianoCompress
+          rm -f "$bin"
+          make -C "$edk2/BaseTools/Source/C" -j$(sysctl -n hw.ncpu)
+          test -x "$bin"
+          file "$bin" | grep -q 'arm64'
+          echo "TianoCompress: $bin"
+
+      - name: Download SILICIUM_UEFI.fd
+        uses: actions/download-artifact@v4
+        with:
+          repository: Dev-Sak/uke-uefi-public
+          run-id: "49439516422"
+          name: SILICIUM_UEFI.fd
+          github-token: ${{ secrets.UKE_PAT }}
+          path: fd-download
+
+      - name: Check out the uefi-uke sources
+        run: |
+          git init -q uefi-uke
+          git -C uefi-uke remote add origin https://github.com/Allenwdk/uefi-uke.git
+          git -C uefi-uke fetch -q --depth 1 origin 8044f8f1de532e00c96e29141e563f7d5020700d
+          git -C uefi-uke checkout -q FETCH_HEAD
+          fd=$(find "$GITHUB_WORKSPACE/fd-download" -name 'SILICIUM_UEFI.fd' -print -quit)
+          test "$(stat -f %z "$fd")" = "3145728"
+
+      - name: Build payload
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          test -n "${UNIXNU_UNIQUE_CHIP_ID:-}"
+          work=$(ls -d out/uke/*/uke-full)
+          ./unixnu build payload -D ../UniXNU-uke \
+            --trust-cache build/owner-data-fixture/trust.bundle \
+            --data-ramdisk build/owner-data-fixture/owner-data-80.dbr \
+            --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID"
+          test -f "$work/payload/payload.img"
+          test -f "$work/payload/payload.json"
+          test -f "$work/device-tree/hardware.dtb"
+          cat "$work/payload/payload.json"
+
+      - name: Upload payload checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-payload-part2
+          path: |
+            UniXNU/out/uke/*/uke-full/payload/payload.img
+            UniXNU/out/uke/*/uke-full/payload/payload.json
+            UniXNU/out/uke/*/uke-full/device-tree/hardware.dtb
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+      - name: Pack boot image
+        working-directory: UniXNU
+        run: |
+          work=$(ls -d out/uke/*/uke-full)
+          fd=$(find "$GITHUB_WORKSPACE/fd-download" -name 'SILICIUM_UEFI.fd' -print -quit)
+          test -n "$fd"; test -f "$fd"
+          ./unixnu bootimg -D ../UniXNU-uke --uefi ../uefi-uke --fd "$fd" \
+            --dtb "$work/device-tree/hardware.dtb" --ramdisk none
+          test -f "$work/boot/boot.img"
+          test -f "$work/boot/boot.json"
+          cat "$work/boot/boot.json"
+
+      - name: Stage and upload boot artifacts
+        run: |
+          work=$(ls -d UniXNU/out/uke/*/uke-full)
+          mkdir -p boot-artifacts
+          cp "$work/boot/boot.img" boot-artifacts/
+          cp "$work/payload/payload.img" boot-artifacts/
+          cp "$work/payload/payload.json" boot-artifacts/
+          cp "$work/device-tree/hardware.dtb" boot-artifacts/
+          cp "$work/boot/boot.json" boot-artifacts/
+          cp "$work/kernel/kernel.macho" boot-artifacts/
+          cp UniXNU/build/owner-data-fixture/grown.json boot-artifacts/
+          cp UniXNU/build/owner-data-fixture/seed.json boot-artifacts/
+          (cd boot-artifacts && shasum -a 256 boot.img payload.img hardware.dtb kernel.macho | tee SHA256SUMS)
+          ls -lh boot-artifacts/
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-boot-full
+          path: boot-artifacts/
+          if-no-files-found: error
+          retention-days: 3

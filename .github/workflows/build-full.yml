@@ -175,7 +175,7 @@ jobs:
           # stub archive is compiled from the kernel's own compile records.
           stub="$PWD/bringup-stub/libBringUpStub.a"
           printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/bootstrap_defconfig
-          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/uke-full_defconfig
+          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/software-aes-27/libSoftwareAES27.a -Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/uke-full_defconfig
           cat > make-bringup-stub.py <<'PY'
           import json, os, subprocess, sys
           from pathlib import Path

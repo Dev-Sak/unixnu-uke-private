@@ -329,3 +329,13 @@ Upstream revisions:
 - Supplicant link on Linux: feasible with ld64.lld + libSystem.B.tbd (362 KiB) or -undefined dynamic_lookup; libtapi NOT needed; compile still needs iPhoneOS SDK headers.
 - Docs: LOCAL-ASSEMBLY.md, DISPATCH-READY.md, FLASH-PLAN.md, PHASE2-ADDONS.md, METAL-CHECKLIST.md, QEMU-POLICY.md, VERIFY-4X.md (in progress).
 - Images folder renamed: /storage/emulated/0/Download/ipados (scripts pinned; preflight PASS).
+
+## 18. Error/fix ledger continued (2026-12-16 night)
+
+- E27: boot-log compile `kern/sched.h not found` -> first tried `-I .cache/xnu-work/osfmk` (relative): still failed because compile cwd is the record directory. Then absolute `ROOT/.cache/...` paths: compile progressed but `ast_t` unknown-type errors (raw internal header needs full kernel context) and `ml_io_unmap` undeclared. FINAL FIX (1298c2b): keep only absolute bsd include; patch BootReset.c runner copy to drop `#include <kern/sched.h>` and add `extern void ml_io_unmap(vm_offset_t, vm_size_t);` (the only symbol it drew from that header set).
+- E28: bring-up NativeUfs builder compiled `<tree>/drivers/ShengUfs/NativeUfs.cpp` but the ShengUfs component is stripped -> file absent in tree; cascade: archives after it never built -> ld undefined (boot-stage family). FIX: compile from `$UNIXNU_DEVICE/drivers/ShengUfs/NativeUfs.cpp` with a test -f guard.
+- D29: toolchain cache works: a full run took 7 min (vs ~45 min without).
+- D30: seed-extraction recipe verified (payload.uefi -> FAT -> .dbr sha 8c12ae5b/UUID 2101BCB0 on the stand-in).
+- D31: QEMU: XNU execs after DarwinBoot handoff then panics in arm_init timer setup and parks at the panic screen (`__start+0xEC` wfe loop). Chase in progress: recover exact panic string (boot-progress redirect off), test timing workarounds.
+- D32: QEMU core-config A/B: single X4 13.94 s vs A520 38.17 s vs 3x A520 39.78 s -> single-X4 policy.
+- D33: disk reclaimed 3.2 GB of unused verification sandboxes (active agent dirs and NPU-related content untouched).

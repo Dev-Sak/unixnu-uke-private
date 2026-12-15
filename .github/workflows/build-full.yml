@@ -237,46 +237,21 @@ jobs:
             python3 ../make-bringup-stub.py "$(ls -d out/uke/*/bootstrap/tree)"
             ./unixnu build kernel -D ../UniXNU-uke
           fi
-          test -f out/uke/kernel/kernel.macho
-          test -f out/uke/kernel/kernel.json
-          mkdir -p out/uke/tree/build/native-prelink
-          cp out/uke/kernel/kernel.macho \
-             out/uke/tree/build/native-prelink/native-owner-mobile-graphics-candidate.macho
-          cp out/uke/kernel/kernel.json \
-             out/uke/tree/build/native-prelink/native-owner-mobile-graphics-candidate.json
-          cp out/uke/kernel/kernel.macho \
-             out/uke/tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.macho
-          cp out/uke/kernel/kernel.json \
-             out/uke/tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.json
-          rm -f out/uke/kernel/kernel.macho out/uke/kernel/kernel.json
-          ls -l out/uke/tree/build/native-prelink/
-
-      - name: Seed the display ABI observation cache
-        working-directory: UniXNU
-        # audit-mobile-graphics-legacy.py accepts the recorded runtime
-        # observation hash from its previous output when the GDB dump was
-        # pruned. The observation is of the unchanged iPad7,1 original class,
-        # not of the native uke kernel; uke pins the same kernelcache as sheng.
-        run: |
-          mkdir -p out/uke/tree/build/display-analysis
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          p = Path('out/uke/tree/build/display-analysis/mobile-graphics-legacy-abi.json')
-          if not p.exists():
-              p.write_text(json.dumps({'runtime_metadata_checkpoint_sha256': '3044c2beff552911605994c0dc7aa73182066cbb5aed0b396999ceeb5a96da2b'}) + '\n')
-          PY
-
-      - name: Stage the inputs the board archive list reads
-        working-directory: UniXNU
-        run: |
-          workspace=out/uke/tree
-          ( cd "$workspace" && python3 scripts/gen-touch-firmware.py )
-          mkdir -p "$workspace/.cache/firmware/kernelcache.macho"
-          source=$(find out -name 'kernelcache.decompressed' -print -quit)
-          test -n "$source"
-          echo "kernelcache: $source"
-          cp "$source" "$workspace/.cache/firmware/kernelcache.macho/kernelcache.release.ipad7.decompressed"
+          work=$(ls -d out/uke/*/bootstrap)
+          tree=$work/tree
+          test -f "$work/kernel/kernel.macho"
+          test -f "$work/kernel/kernel.json"
+          mkdir -p "$tree/build/native-prelink"
+          cp "$work/kernel/kernel.macho" \
+             "$tree/build/native-prelink/native-owner-mobile-graphics-candidate.macho"
+          cp "$work/kernel/kernel.json" \
+             "$tree/build/native-prelink/native-owner-mobile-graphics-candidate.json"
+          cp "$work/kernel/kernel.macho" \
+             "$tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.macho"
+          cp "$work/kernel/kernel.json" \
+             "$tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.json"
+          rm -f "$work/kernel/kernel.macho" "$work/kernel/kernel.json"
+          ls -l "$tree/build/native-prelink/"
 
       - name: Report the Adreno 732 inputs
         working-directory: UniXNU-uke
@@ -310,22 +285,25 @@ jobs:
         if: always()
         run: |
           mkdir -p ../artifacts-full
-          if [ -f out/uke/kernel/kernel.macho ]; then
-            cp out/uke/kernel/kernel.macho ../artifacts-full/
-            cp out/uke/kernel/kernel.json ../artifacts-full/ 2>/dev/null || true
-            shasum -a 256 out/uke/kernel/kernel.macho | tee ../artifacts-full/kernel.macho.sha256
+          work=$(ls -d out/uke/*/uke-full 2>/dev/null || true)
+          if [ -n "$work" ] && [ -f "$work/kernel/kernel.macho" ]; then
+            cp "$work/kernel/kernel.macho" ../artifacts-full/
+            cp "$work/kernel/kernel.json" ../artifacts-full/ 2>/dev/null || true
+            shasum -a 256 "$work/kernel/kernel.macho" | tee ../artifacts-full/kernel.macho.sha256
           else
             echo "kernel.macho was not produced" | tee ../artifacts-full/MISSING.txt
           fi
-          cp -r out/uke/logs ../artifacts-full/logs 2>/dev/null || true
-          for report in build/native-aes/bindings.json build/storage-abi/headers.json \
-                        build/native-ufs/bindings.json build/native-ufs/compile.log \
-                        build/native-legacy-display/build-report.json; do
-            if [ -f "out/uke/tree/$report" ]; then
-              mkdir -p "../artifacts-full/$(dirname "$report")"
-              cp "out/uke/tree/$report" "../artifacts-full/$report"
-            fi
-          done
+          if [ -n "$work" ]; then
+            cp -r "$work/logs" ../artifacts-full/logs 2>/dev/null || true
+            for report in build/native-aes/bindings.json build/storage-abi/headers.json \
+                          build/native-ufs/bindings.json build/native-ufs/compile.log \
+                          build/native-legacy-display/build-report.json; do
+              if [ -f "$work/tree/$report" ]; then
+                mkdir -p "../artifacts-full/$(dirname "$report")"
+                cp "$work/tree/$report" "../artifacts-full/$report"
+              fi
+            done
+          fi
           ls -l ../artifacts-full
 
       - name: Upload the full kernel

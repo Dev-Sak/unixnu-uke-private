@@ -377,6 +377,8 @@ jobs:
         #     The python check below then asserts
         #     board/GMU/SQE/ZAP pins == ours and decoded files == ours,
         #     before the kernel build. GMU/SQE are asserted, never rewritten.
+        env:
+          DEFCONFIG_NAME: ${{ inputs.defconfig }}
         run: |
           perl -pi -e 's/^last_lba = .*$/last_lba = 0x1d497fa/' UniXNU-uke/board.toml
           perl -pi -e 's/^root_policies.*\n//' UniXNU-uke/board.toml
@@ -415,7 +417,10 @@ jobs:
           assert 'root_policies' not in board['payload'], board['payload'].keys()
           assert 'native-source-storage=1' not in board['payload']['kernel_args']
           assert 'native-ufs-root=1' in board['payload']['kernel_args']
-          import hashlib, json
+          import hashlib, json, os
+          if os.environ.get('DEFCONFIG_NAME') in ('uke-userland_defconfig', 'uke-gpu-userland_defconfig'):
+              assert board['payload']['kernel_args'].count('native-ufs-allow-unverified=1') == 1, \
+                  "userland requires exactly one native-ufs-allow-unverified=1 (NativeUfs.cpp:2251 publication gate)"
           ours = {'gen71100_gmu.bin': '435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864', 'gen71100_sqe.fw': 'b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401',
                   'gen71100_zap.mbn': '27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee'}
           sizes = {'gen71100_gmu.bin': 80680, 'gen71100_sqe.fw': 66036, 'gen71100_zap.mbn': 12088}
@@ -927,7 +932,7 @@ jobs:
           test -f "$work/payload/payload.img"
           test -f "$work/payload/payload.uefi"
           test -f "$work/payload/payload.json"
-          python3 - "$work" "${DATA_SEED_GIB}" <<'PY'
+          python3 - "$work" "${DATA_SEED_GIB}" "${{ inputs.defconfig }}" <<'PY'
           import hashlib, json, sys
           from pathlib import Path
           work = Path(sys.argv[1])
@@ -939,7 +944,13 @@ jobs:
               'dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf', report
           assert report['data_ramdisk_sha256'] == sha(seed), report
           assert report['kernel_sha256'] == sha(kernel), report
-          print('payload.json: trust cache, Data seed and kernel hashes match their inputs')
+          if sys.argv[3] in ('uke-userland_defconfig', 'uke-gpu-userland_defconfig'):
+              ka = report['kernel_args']
+              toks = ka.split() if isinstance(ka, str) else list(ka)
+              assert 'native-ufs-allow-unverified=1' in toks, \
+                  f"userland payload kernel_args missing native-ufs-allow-unverified=1: {ka}"
+          # uke-full fallback: arg intentionally absent (no owner-cache/data path)
+          print('payload.json: trust cache, Data seed, kernel hashes match inputs; userland kernel_args carries native-ufs-allow-unverified=1')
           PY
           cat "$work/payload/payload.json"
 

@@ -1,3 +1,90 @@
+# =============================================================================
+# JANUARY FULL-RUN -- ready to fire after the ~Jan 1 macOS-minute reset.
+# DO NOT DISPATCH IN DECEMBER (~171 billed macOS min left; this run needs
+# roughly 700-1200). Offline-assembled from build-full.yml (base) +
+# extend-build-full.yml (validated extension) + upload-gpu-secrets.sh
+# (36000-byte chunk scheme) + device board.toml. Not pushed/dispatched.
+#
+# What January changes vs the December light run (run 49438495723, 22m24s):
+#   * defconfig default uke-userland_defconfig (real UFS bring-up transport,
+#     owner-cache/data mount; NOT uke-full_defconfig reduced kernel).
+#   * Full extension appended after "Upload the full kernel": Data seed
+#     (24A446 OS fetch + AEA decrypt + 32 MiB fixture + grow to 80 GiB in the
+#     128 GiB userdata window), trust bundle, payload, bootimg.
+#   * GPU firmware decoded from chunked secrets before the kernel build.
+#   * timeout-minutes 360; CACHE_SCHEMA v8 (v7 keyspace was poisoned: its
+#     hashFiles('.github/workflows/build-full.yml') hashed NOTHING, so
+#     workflow-only edits never busted the cache). Deploy this file as
+#     .github/workflows/build-full.yml in Dev-Sak/unixnu-uke-private; the
+#     cache key hashes workflow-src/.github/workflows/build-full.yml --
+#     rename both together if the deployed filename ever changes.
+#
+# ARTIFACT EXPIRY (chair relay, 2026-12-15):
+#   * SILICIUM_UEFI.fd: fresh public run 49445216301 (expires 2027-03-15,
+#     retention-days 90 @ commit 8f680c7) is the uefi_run_id DEFAULT below,
+#     passed explicitly. The December run 49439516422 expired 2026-12-29.
+#     Empty uefi_run_id = latest public artifact fallback (documented, not
+#     preferred). FD download is cross-repo (Dev-Sak/uke-uefi-public), so it
+#     must use secrets.UKE_PAT -- the default GITHUB_TOKEN is repo-scoped
+#     and cannot read another repo's run artifacts.
+#   * bootimg-only.yml payload artifact expires 2026-12-18 and is NOT
+#     preserved: the payload is rebuilt from scratch in this full run
+#     (seed + kernel + bootimg below). Local tablet copies under
+#     ~/uke-work/ are the fallback if a January rebuild step fails.
+#   * uke-kernel-full artifact (run 49438495723) also expires 2026-12-29, but
+#     that reduced kernel is preserved on branch
+#     kernel-preserve-49438495723 of Dev-Sak/unixnu-uke-private
+#     (preserved/kernel.macho + kernel.json + SHA256SUMS) and can be
+#     re-materialized in January by preserve-artifact.yml (ubuntu,
+#     dispatch-only, 90-day retention) using only Linux minutes. No step in
+#     this workflow consumes it (dead-step cleanup): it is a documented
+#     fallback only, NOT the payload kernel input; the payload is built
+#     from this run's uke-userland kernel.macho.
+#   * Last-resort local tablet copies (not usable on the runner):
+#     ~/uke-work/fd-out/SILICIUM_UEFI.fd, ~/uke-work/kernel-out/.
+#
+# SECRETS THAT MUST EXIST BEFORE DISPATCH (repo Dev-Sak/unixnu-uke-private):
+#   UNIXNU_UNIQUE_CHIP_ID (payload.adt unique_chip_id=required)
+#   UKE_PAT (cross-repo PAT: FD artifact download from Dev-Sak/uke-uefi-public)
+#   UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_0..2, _SQE_FW_0..1, _ZAP_MBN_0
+#   UKE_GPU_FIRMWARE_META_<FILE>_COUNT / _SHA256 (emitted by the upload script)
+#   Upload with: upload-gpu-secrets.sh --apply --repo Dev-Sak/unixnu-uke-private
+#   (the 36000-byte script, NOT upload-gpu-secrets-30k.sh: its SQE chunk
+#   count differs and its printed runner snippet is stale for 3 chunks).
+#
+# ZAP PIN (resolved by runner override): OUR gen71100_zap.mbn sha256 is
+# 27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee (device-verified on our unit), while the upstream board.toml /
+# uke-gpu-inputs.json / prepare-uke-gmu.py pin the board author's unit
+# 1294992888e8c7c7fcd8a6d0a672cc666eff3c95e666ce5840db7e03edcc500d... (same 12088 B size). The Bring-up overrides step rewrites
+# ONLY the runner copies (board.toml [gpu.firmware_pins] zap entry, plus
+# the same old hash in scripts/data/uke-gpu-inputs.json,
+# scripts/prepare-uke-gmu.py and proprietary-files.txt, which
+# check-uke-gpu.py / prepare-uke-gmu.py / extract-files.py cross-check)
+# to OUR hash and asserts the decoded ZAP equals it before
+# the kernel build. Upstream files are untouched. GMU/SQE pins agree
+# everywhere (435c7bac... / b6df660d...) and are asserted, not rewritten.
+# =============================================================================
+
+# SEED UUID ORDERING (checker verdict): the December light-run seed UUID
+# (2101BCB0-4D22-4A7D-B2A2-1F3A459D46F5) mismatched the compiled kernel's
+# CONFIG_XNU_OWNER_DATA_VOLUME_UUID (292E72B9-7594-431D-ADBC-2D354CC918DD in
+# uke-userland_defconfig), and with [payload.runtime] enabled=false the
+# payload silently embeds the mismatched seed -> RamBlock strcmp ENOENT ->
+# panic("offline scratch Data mount failed") pre-launchd.
+# CHOSEN (option A, implemented below): (1) build/link the final Data seed
+# FIRST (fixture UUID is random via hdiutil, cannot be forced), (2) defconfig,
+# (3) kernel-ONLY build with --data-ramdisk SEED (bind_seed kernel_build=True
+# rewrites .config UUID to the seed's APSB UUID; cli.py kernel-only branch),
+# (4) payload-ONLY step reusing the same seed+kernel. TRAP: combined
+# kernel+payload/all with enabled=false bypasses binding entirely
+# (runtime.prepare no-ops) -- kernel and payload MUST stay separate unixnu
+# invocations. A post-bind assert checks seed UUID == .config UUID.
+# ALTERNATIVE (option B, not taken): reuse a preserved seed whose UUID
+# already matches an already-built kernel. The APSB-patch route in
+# make-macos-data-seed.py (--volume-uuid) is an unproven port -- do not rely
+# on it.
+# =============================================================================
+
 name: build-uke-kernel
 
 # Builds the XNU kernels for the Xiaomi Pad 7 / POCO Pad X1 (uke, SM7675) on a
@@ -32,9 +119,19 @@ on:
   workflow_dispatch:
     inputs:
       defconfig:
-        description: 'Device defconfig to build'
+        description: 'Device defconfig to build (January full run: uke-userland_defconfig)'
+        required: true
+        default: 'uke-userland_defconfig'
+        type: choice
+        options:
+          - uke-userland_defconfig
+          - uke-gpu-userland_defconfig
+          - uke-full_defconfig
+          - uke-gpu_defconfig
+      uefi_run_id:
+        description: 'SILICIUM_UEFI.fd run id from Dev-Sak/uke-uefi-public (default: fresh run 49445216301, expires 2027-03-15 retention 90); empty = latest public run (fallback)'
         required: false
-        default: 'uke-full_defconfig'
+        default: '49445216301'
 
 concurrency:
   group: build-uke-kernel-${{ github.ref }}
@@ -48,14 +145,14 @@ env:
   # sources, board/config and this workflow. A patch change must miss the
   # cache and start from a clean tree; no restore-key may fall back to a
   # different patch state.
-  CACHE_SCHEMA: v6
+  CACHE_SCHEMA: v8
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
 
 jobs:
   full:
     runs-on: macos-latest
-    timeout-minutes: 240
+    timeout-minutes: 360
     env:
       HOST_COMPAT_CFLAGS: ''
       HOST_COMPAT_LIBS: ''
@@ -87,21 +184,103 @@ jobs:
           key: brew-${{ runner.os }}-${{ hashFiles('UniXNU-uke/.github/workflows/build-kernel.yml') }}
           restore-keys: brew-${{ runner.os }}-
 
+      # Own-repo checkout BEFORE the cache step so hashFiles() below can see
+      # THIS workflow file (previously '.github/workflows/build-full.yml'
+      # hashed nothing: no own-repo checkout existed yet at this point).
+      - name: Check out this workflow's repository (for cache key)
+        uses: actions/checkout@v4
+        with:
+          repository: "${{ github.repository }}"
+          ref: "${{ github.ref }}"
+          path: workflow-src
+
       - name: Restore the build tree
         uses: actions/cache@v4
         with:
           path: |
             UniXNU/out
             UniXNU-uke/.cache
-          key: unixnu-full-${{ env.CACHE_SCHEMA }}-${{ steps.base.outputs.sha }}-${{ inputs.defconfig || 'uke-full_defconfig' }}-${{ hashFiles('UniXNU-uke/board.toml', 'UniXNU-uke/feeds.toml', 'UniXNU-uke/unixnu.lock', 'UniXNU-uke/configs/**', 'UniXNU-uke/scripts/**', 'UniXNU-uke/patches/**', 'UniXNU-uke/package/**', 'UniXNU-uke/drivers/**', 'UniXNU-uke/kits/**', 'UniXNU/patches/**', 'UniXNU-uke/.github/workflows/build-kernel.yml') }}
+          key: unixnu-full-${{ env.CACHE_SCHEMA }}-${{ steps.base.outputs.sha }}-${{ inputs.defconfig || 'uke-full_defconfig' }}-${{ hashFiles('UniXNU-uke/board.toml', 'UniXNU-uke/feeds.toml', 'UniXNU-uke/unixnu.lock', 'UniXNU-uke/configs/**', 'UniXNU-uke/scripts/**', 'UniXNU-uke/patches/**', 'UniXNU-uke/package/**', 'UniXNU-uke/drivers/**', 'UniXNU-uke/kits/**', 'UniXNU/patches/**', 'UniXNU-uke/.github/workflows/build-kernel.yml', 'workflow-src/.github/workflows/build-full.yml') }}
 
       - name: Restore the GPU firmware
-        if: inputs.defconfig == 'uke-gpu_defconfig' || inputs.defconfig == 'uke-gpu-userland_defconfig'
+        if: inputs.defconfig == 'uke-userland_defconfig' || inputs.defconfig == 'uke-gpu_defconfig' || inputs.defconfig == 'uke-gpu-userland_defconfig'
         uses: actions/cache/restore@v4
         with:
           path: UniXNU-uke/.cache/firmware/uke-gpu
           key: uke-gpu-firmware-v1
           restore-keys: uke-gpu-firmware-
+
+      - name: Decode GPU firmware from chunked secrets
+        # Scheme per upload-gpu-secrets.sh (36000 B raw -> 48000 b64 chars/chunk):
+        # GMU 80680 B x3 chunks, SQE 66036 B x2, ZAP 12088 B x1, plus META secrets.
+        # Fails loudly and early if secrets are absent or pins disagree -- a
+        # January run must not silently link weak empty GPU firmware.
+        # NOTE: ZAP pin below is OUR device-verified hash 27c40173...
+        # (upload-gpu-secrets.sh pin), NOT the upstream board author pin
+        # 12949928...; Bring-up overrides rewrites the runner board copy later.
+        env:
+          UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_0: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_0 }}
+          UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_1: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_1 }}
+          UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_2: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_2 }}
+          UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_0: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_0 }}
+          UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_1: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_1 }}
+          UKE_GPU_FIRMWARE_B64_GEN71100_ZAP_MBN_0: ${{ secrets.UKE_GPU_FIRMWARE_B64_GEN71100_ZAP_MBN_0 }}
+          UKE_GPU_FIRMWARE_META_GEN71100_GMU_BIN_COUNT: ${{ secrets.UKE_GPU_FIRMWARE_META_GEN71100_GMU_BIN_COUNT }}
+          UKE_GPU_FIRMWARE_META_GEN71100_SQE_FW_COUNT: ${{ secrets.UKE_GPU_FIRMWARE_META_GEN71100_SQE_FW_COUNT }}
+          UKE_GPU_FIRMWARE_META_GEN71100_ZAP_MBN_COUNT: ${{ secrets.UKE_GPU_FIRMWARE_META_GEN71100_ZAP_MBN_COUNT }}
+          OUT_DIR: UniXNU-uke/.cache/firmware/uke-gpu
+        run: |
+          set -euo pipefail
+          test "${UKE_GPU_FIRMWARE_META_GEN71100_GMU_BIN_COUNT:-3}" = "3"
+          test "${UKE_GPU_FIRMWARE_META_GEN71100_SQE_FW_COUNT:-2}" = "2"
+          test "${UKE_GPU_FIRMWARE_META_GEN71100_ZAP_MBN_COUNT:-1}" = "1"
+          mkdir -p "$OUT_DIR"
+          decode_fw() { # $1=dest $2=expected-sha256 $3..=env-var-names in order
+            local dest="$1" sha="$2"; shift 2
+            local v name got
+            for name in "$@"; do
+              v="${!name:-}"; test -n "$v" || { echo "::error::missing secret: $name (run upload-gpu-secrets.sh --apply first)"; exit 1; }
+              printf '%s' "$v"
+            done | base64 -d > "$dest"
+            got=$(shasum -a 256 "$dest" | awk '{print $1}')
+            test "$got" = "$sha" || { echo "::error::$dest sha256 $got != pin $sha"; exit 1; }
+          }
+          decode_fw "$OUT_DIR/gen71100_gmu.bin" \
+            435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864 \
+            UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_0 \
+            UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_1 \
+            UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_2
+          decode_fw "$OUT_DIR/gen71100_sqe.fw" \
+            b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401 \
+            UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_0 \
+            UKE_GPU_FIRMWARE_B64_GEN71100_SQE_FW_1
+          # ZAP: OUR device-verified pin (see header); the upstream board pin
+          # differs and is rewritten on the runner copy in Bring-up overrides.
+          decode_fw "$OUT_DIR/gen71100_zap.mbn" \
+            27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee \
+            UKE_GPU_FIRMWARE_B64_GEN71100_ZAP_MBN_0
+          python3 - <<'PY'
+          import hashlib, tomllib
+          from pathlib import Path
+          # OUR device-verified pins. GMU/SQE must also match upstream
+          # board.toml; ZAP intentionally differs from the upstream board
+          # pin until Bring-up overrides rewrites the runner copy.
+          ours = {'gen71100_gmu.bin': ('435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864', 80680),
+                  'gen71100_sqe.fw': ('b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401', 66036),
+                  'gen71100_zap.mbn': ('27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee', 12088)}
+          board = tomllib.loads(Path('UniXNU-uke/board.toml').read_text())
+          pins = board['gpu']['firmware_pins']
+          for name, (want_sha, size) in ours.items():
+              p = Path('UniXNU-uke/.cache/firmware/uke-gpu') / name
+              assert p.stat().st_size == size, (name, p.stat().st_size)
+              assert pins[name]['bytes'] == size, (name, pins[name])
+              got = hashlib.sha256(p.read_bytes()).hexdigest()
+              assert got == want_sha, f"{name}: decoded {got} != OUR pin {want_sha}"
+              if name != 'gen71100_zap.mbn':
+                  assert pins[name]['sha256'] == want_sha, (name, pins[name]['sha256'])
+          print('GPU firmware: decoded files match OUR pins; GMU/SQE also match upstream board.toml (ZAP board pin rewritten later)')
+          PY
+          ls -l "$OUT_DIR"
 
       - name: Report the runner toolchain
         run: |
@@ -129,129 +308,288 @@ jobs:
         working-directory: UniXNU
         run: ./unixnu ipsw fetch -D ../UniXNU-uke
 
-      - name: Bring-up overrides
+      - name: Bring-up overrides (January board.toml runner overrides)
+        # (1) 128 GiB tablet geometry: committed board.toml may carry a larger
+        #     last_lba (0x3b147fa); force 0x1d497fa (extension preflight asserts
+        #     the resulting 113657229312 B userdata window).
+        # (2) Strip root_policies + native-source-storage=1 as a pair: the
+        #     uke-userland bring-up uses NativeUfs unverified mode and produces
+        #     no VROOTB01 bundle; kernel preflight (root_policies.prepare) and
+        #     payload.py would otherwise demand a bundle that does not exist.
+        #     Restoring verified-root boot is the uke-full-plus path, out of scope.
+        # (3) SSC/SSO assets: handled in the extension preflight (keep pinned
+        #     bundle if present, strip ssc_assets otherwise) -- not here, so a
+        #     cached bundle is not discarded before the kernel stage.
+        # (4) December light fix kept ONLY for the uke-full fallback: its
+        #     OWNER_* disables must NOT be applied to uke-userland_defconfig,
+        #     whose owner-cache/data mount is the point of the January run.
+        # (5) ZAP pin rewrite (runner copy ONLY): our device-verified
+        #     gen71100_zap.mbn sha256 27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee replaces the upstream
+        #     board-author pin in board.toml [gpu.firmware_pins], and the
+        #     same old hash in scripts/data/uke-gpu-inputs.json +
+        #     scripts/prepare-uke-gmu.py + proprietary-files.txt (cross-checked
+        #     by check-uke-gpu.py / prepare-uke-gmu.py / extract-files.py).
+        #     The python check below then asserts
+        #     board/GMU/SQE/ZAP pins == ours and decoded files == ours,
+        #     before the kernel build. GMU/SQE are asserted, never rewritten.
         run: |
+          perl -pi -e 's/^last_lba = .*$/last_lba = 0x1d497fa/' UniXNU-uke/board.toml
           perl -pi -e 's/^root_policies.*\n//' UniXNU-uke/board.toml
-          # The fileset reference is a local-only Apple-derived input; the
-          # prelink keeps --allow-missing for unmatched calls.
-          perl -pi -e 's/"--fileset-reference", "[^"]*", //' UniXNU-uke/board.toml
-          # The reduced bring-up kernel has more unmatched original sites than
-          # the shipping policy allows. Keep the prelink record as the report
-          # and do not gate this artifact on the shipping policy.
-          perl -pi -e 's/^\[kernel\.prelink\]$/[kernel.prelink]\nregression_policy = ""/' UniXNU-uke/board.toml
-          perl -pi -e 's/^CONFIG_XNU_OWNER_CACHE_MOUNT=y/# CONFIG_XNU_OWNER_CACHE_MOUNT is not set/; s/^CONFIG_XNU_OWNER_CACHE_STARTUP=y/# CONFIG_XNU_OWNER_CACHE_STARTUP is not set/; s/^CONFIG_XNU_OWNER_UNION_SYSTEMOS=y/# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set/; s/^CONFIG_XNU_OWNER_DATA_MOUNT=y/# CONFIG_XNU_OWNER_DATA_MOUNT is not set/; s/^CONFIG_XNU_OWNER_BOOT_MANIFEST=y/# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set/;' UniXNU-uke/configs/uke-full_defconfig
-          # The arm64e arch profile enables the architectural timer entry, but
-          # the bootstrap pass deliberately builds without ArmCpu, and the
-          # kernel script refuses that combination. The bootstrap kernel does
-          # not need the native timer entry.
-          if ! grep -q 'CONFIG_XNU_NATIVE_ARCH_TIMER' UniXNU-uke/configs/bootstrap_defconfig; then
-            printf '# CONFIG_XNU_NATIVE_ARCH_TIMER is not set\n' >> UniXNU-uke/configs/bootstrap_defconfig
+          perl -pi -e 's/^[[:space:]]*"native-source-storage=1",\n//' UniXNU-uke/board.toml
+          perl -0pi -e 's/(\[gpu\.firmware_pins\."gen71100_zap\.mbn"\][^\[]*?sha256 = ")[0-9a-f]+/${1}27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee/s' UniXNU-uke/board.toml
+          perl -pi -e 's/1294992888e8c7c7fcd8a6d0a672cc666eff3c95e666ce5840db7e03edcc500d/27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee/g' UniXNU-uke/scripts/data/uke-gpu-inputs.json UniXNU-uke/scripts/prepare-uke-gmu.py UniXNU-uke/proprietary-files.txt
+          if [ "${{ inputs.defconfig }}" = "uke-full_defconfig" ]; then
+            perl -pi -e 's/^CONFIG_XNU_OWNER_CACHE_MOUNT=y/# CONFIG_XNU_OWNER_CACHE_MOUNT is not set/; s/^CONFIG_XNU_OWNER_CACHE_STARTUP=y/# CONFIG_XNU_OWNER_CACHE_STARTUP is not set/; s/^CONFIG_XNU_OWNER_UNION_SYSTEMOS=y/# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set/; s/^CONFIG_XNU_OWNER_DATA_MOUNT=y/# CONFIG_XNU_OWNER_DATA_MOUNT is not set/; s/^CONFIG_XNU_OWNER_BOOT_MANIFEST=y/# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set/;' UniXNU-uke/configs/uke-full_defconfig
           fi
-          # The kernel script only builds the archive link line (including
-          # XNU_EXTRA_LD_ARCHIVES, which carries the bring-up stub) when the
-          # source corecrypto provider is on. Its archive is built in this pass.
-          printf 'CONFIG_XNU_SOURCE_CORECRYPTO14=y\n' >> UniXNU-uke/configs/bootstrap_defconfig
-          # The fileset prelink rewrites the native chained fixups and needs the
-          # split-segment records: the board default defconfig sets this too.
-          printf 'CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y\n' >> UniXNU-uke/configs/bootstrap_defconfig
-          printf 'CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y\n' >> UniXNU-uke/configs/uke-full_defconfig
-          # The local-only seeds (root policies, GPU and TA firmware) are
-          # absent. Build the subset whose inputs are reproducible from the
-          # pinned sources and keep the rest out of the kernel link; the
-          # removed pieces' unconditional hooks get no-op stubs below.
-          perl -pi -e 's/^CONFIG_XNU_NATIVE_UFS=y/# CONFIG_XNU_NATIVE_UFS is not set/; s/^CONFIG_XNU_NATIVE_AES=y/# CONFIG_XNU_NATIVE_AES is not set/; s/^CONFIG_XNU_SOURCE_MOCKFS=y/# CONFIG_XNU_SOURCE_MOCKFS is not set/; s/^CONFIG_XNU_SHENG_PMGR=y/# CONFIG_XNU_SHENG_PMGR is not set/; s/^CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y/# CONFIG_XNU_NATIVE_LEGACY_DISPLAY is not set/;' UniXNU-uke/configs/uke-full_defconfig
-          # The source-storage and display archives need local-only signed
-          # policies and device firmware; their components leave the board.
-          perl -pi -e 's/"ShengUfs", //; s/"QcomIris", //; s/"NativeFocusPenPro",\n//' UniXNU-uke/board.toml
-          perl -pi -e 's/^\s*"component:ShengUfs",\n//; s/^\s*"build-native-legacy-display-27\.py",\n//' UniXNU-uke/board.toml
-          perl -pi -e 's/^NativeFocusPenPro = .*\n//; s/^QcomIris = .*\n//' UniXNU-uke/board.toml
-          # NATIVE_ADRENO is off, but the board archive list still runs the GPU
-          # builders: the GMU header generator skips itself and the kit builder
-          # then needs firmware that is not in this environment. Generate the
-          # headers and drop the two GPU archives, which this kernel never links.
-          perl -pi -e 's/"prepare-uke-gmu\.py"/"prepare-uke-gmu.py --force"/; s/^\s*"build-adreno740-kits\.py",\n//; s/^\s*"build-adreno740-accelerator\.py",\n//' UniXNU-uke/board.toml
-          # The removed hooks are weak imports, which the chained-fixup
-          # prelink refuses unless a force-loaded archive defines them. The
-          # stub archive is compiled from the kernel's own compile records.
-          stub="$PWD/bringup-stub/libBringUpStub.a"
-          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/bootstrap_defconfig
-          printf 'CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,%s"\n' "$stub" >> UniXNU-uke/configs/uke-full_defconfig
-          cat > make-bringup-stub.py <<'PY'
-          import json, os, subprocess, sys
+          python3 - <<'PY'
+          import tomllib
           from pathlib import Path
-
-          tree = Path(sys.argv[1]).resolve()
-          out = Path(os.environ['GITHUB_WORKSPACE']) / 'bringup-stub'
-          out.mkdir(parents=True, exist_ok=True)
-          record = json.loads((tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
-          source = out / 'BringUpStubs.c'
-          source.write_text('''#include <stdint.h>
-          void uke_boot_stage(const char *text) { (void)text; }
-          void uke_boot_stage_unbind(void) {}
-          void uke_boot_stage_bind(uintptr_t frame, unsigned width, unsigned height, unsigned stride, unsigned depth) {
-              (void)frame; (void)width; (void)height; (void)stride; (void)depth;
-          }
-          _Bool uke_platform_sleep_ready(void) { return 0; }
-          void native_source_storage_start(void) {}
-          volatile uint32_t boot_log_rounds;
-          volatile uint64_t boot_flight_cpu_status[512];
-          unsigned char boot_flight_worker_stack[65536];
-          int native_adreno_finish_external(void) { return 0; }
-          int native_adreno_preflight_ready(void) { return 0; }
-          int native_adreno_prepare_external(void) { return 0; }
-          void native_legacy_method_trace(void) {}
-          void *source_corecrypto14_original(void) { return 0; }
-          int source_corecrypto14_start_once(void) { return 0; }
-          __attribute__((section("__TEXT_EXEC,__fips_hmacs"), used)) const unsigned char bringup_fips_hmacs[32];
-          ''')
-          obj = out / 'BringUpStubs.o'
-          arguments = record['arguments']
-          command, index = [arguments[0]], 1
-          while index < len(arguments):
-              value = arguments[index]
-              if value == record['file']:
-                  command.append(str(source))
-              elif value == '-o':
-                  command += ['-o', str(obj)]
-                  index += 1
-              elif value in ('-MF', '-MT', '-MQ', '-MJ'):
-                  index += 1
-              elif value in ('-MD', '-MMD', '-MP'):
-                  pass
-              elif value == '-Xclang' and arguments[index + 1].startswith('-W'):
-                  index += 1
-              elif not value.startswith('-W'):
-                  command.append(value)
-              index += 1
-          subprocess.run(command, cwd=record['directory'], check=True)
-          subprocess.run(['xcrun', 'ar', 'rcs', str(out / 'libBringUpStub.a'), str(obj)], check=True)
-          print('bring-up stub archive:', out / 'libBringUpStub.a')
+          board = tomllib.loads(Path('UniXNU-uke/board.toml').read_text())
+          u = board['userdata']
+          assert u['last_lba'] == 0x1d497fa, u
+          total = (u['last_lba'] - u['first_lba'] + 1) * u['lba_bytes']
+          assert total == 113657229312, total
+          assert 'root_policies' not in board['payload'], board['payload'].keys()
+          assert 'native-source-storage=1' not in board['payload']['kernel_args']
+          assert 'native-ufs-root=1' in board['payload']['kernel_args']
+          import hashlib, json
+          ours = {'gen71100_gmu.bin': '435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864', 'gen71100_sqe.fw': 'b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401',
+                  'gen71100_zap.mbn': '27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee'}
+          sizes = {'gen71100_gmu.bin': 80680, 'gen71100_sqe.fw': 66036, 'gen71100_zap.mbn': 12088}
+          pins = board['gpu']['firmware_pins']
+          inputs = json.loads(Path('UniXNU-uke/scripts/data/uke-gpu-inputs.json').read_text())
+          for name, want in ours.items():
+              assert pins[name]['sha256'] == want and pins[name]['bytes'] == sizes[name], (name, pins[name])
+              decoded = Path('UniXNU-uke/.cache/firmware/uke-gpu') / name
+              assert decoded.is_file(), decoded
+              assert hashlib.sha256(decoded.read_bytes()).hexdigest() == want, name
+          assert inputs['firmware']['zap']['sha256'] == ours['gen71100_zap.mbn']
+          assert inputs['firmware']['gmu']['sha256'] == ours['gen71100_gmu.bin']
+          assert inputs['firmware']['sqe']['sha256'] == ours['gen71100_sqe.fw']
+          print(f"board overrides OK: userdata {total} B, root_policies/native-source-storage stripped, native-ufs-root kept; GPU pins == ours incl. decoded ZAP = {ours['gen71100_zap.mbn'][:8]}...")
           PY
+      # --- seed FIRST (checker verdict): build final Data seed before any kernel defconfig ---
+      - name: Extension preflight (128 GiB geometry, secret, SSC guard)
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          # Peer-verdict runner patches not covered by Bring-up overrides
+          # (which already forces last_lba/geometry and strips root_policies
+          # + native-source-storage above; do not duplicate them here):
+          # strip the ShengUfs source-storage component for the kernel build.
+          perl -pi -e 's/^\s*"component:ShengUfs",\n//; s/"ShengUfs", //' UniXNU-uke/board.toml
+          for cfg in UniXNU-uke/configs/*_defconfig; do
+            [ -f "$cfg" ] || continue
+            perl -pi -e 's/^CONFIG_XNU_SOURCE_STORAGE=y/# CONFIG_XNU_SOURCE_STORAGE is not set/' "$cfg"
+          done
+          if grep -q '"component:ShengUfs"' UniXNU-uke/board.toml; then
+            echo "::error::component:ShengUfs still present in board.toml"; exit 1
+          fi
+          if grep -q '^CONFIG_XNU_SOURCE_STORAGE=y' UniXNU-uke/configs/*_defconfig; then
+            echo "::error::CONFIG_XNU_SOURCE_STORAGE=y still present in defconfigs"; exit 1
+          fi
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          # Geometry/root-policy asserts live in Bring-up overrides (above);
+          # here only the payload seed requirement is re-checked.
+          board = tomllib.loads(Path('UniXNU-uke/board.toml').read_text())
+          assert board['payload']['adt']['unique_chip_id'] == 'required'
+          print("payload.adt unique_chip_id=required OK (geometry asserted in Bring-up overrides)")
+          PY
+          if [ -z "${UNIXNU_UNIQUE_CHIP_ID:-}" ]; then
+            echo "::error::repository secret UNIXNU_UNIQUE_CHIP_ID is empty"
+            exit 1
+          fi
+          df -h "$GITHUB_WORKSPACE"
+          # payload.py refuses to run while [payload] ssc_assets names a file
+          # that is not in the checkout/cache. The bundle is built locally from
+          # OTA images (device scripts/build-uke-ssc-oem.py) and the kernel job
+          # has never needed it. Keep it when present and pinned; otherwise
+          # strip it like the existing bring-up override strips root_policies
+          # (the audio-DSP sidecar is then omitted from this bring-up payload).
+          ssc=UniXNU-uke/.cache/firmware/uke-ssc-oem-bundle-4.0.4/uke-ssc-oem.bin
+          if [ -f "$ssc" ]; then
+            got=$(shasum -a 256 "$ssc" | awk '{print $1}')
+            test "$got" = "1fe58a80520058b567bc6cc8dfb03169bbad270f8f95b5ff0283588f98e0d695"
+          else
+            echo "::warning::SSC assets bundle absent; stripping ssc_assets from UniXNU-uke/board.toml"
+            perl -pi -e 's/^ssc_assets.*\n//; s/^ssc_assets_sha256.*\n//' UniXNU-uke/board.toml
+            ! grep -q '^ssc_assets' UniXNU-uke/board.toml
+          fi
+
+      - name: Install the AEA key tool
+        run: |
+          # Decrypting the 24A446 OS .aea needs the key from `ipsw fw aea --key`
+          # (same requirement as scripts/unixnu/ipsw.py decrypt_aea).
+          command -v ipsw >/dev/null || brew install blacktop/tap/ipsw
+          ipsw version || true
+
+      - name: Fetch the OS member, decrypt AEA and delete the archive
+        working-directory: UniXNU
+        run: |
+          ./unixnu ipsw fetch OS -D ../UniXNU-uke
+          aea=$(find out/ipsw -name '043-68950-668.dmg.aea' -print -quit)
+          test -n "$aea"
+          echo "OS archive: $aea"
+          df -h "$GITHUB_WORKSPACE"
+          # Key handling mirrors ipsw.py: fetch, never print, pass to /usr/bin/aea.
+          key=$(ipsw fw aea --key "$aea" | grep '^base64:' | head -n 1)
+          test -n "$key"
+          plain="${aea%.aea}"
+          /usr/bin/aea decrypt -i "$aea" -o "$plain" -key-value "$key"
+          unset key
+          # Disk cleanup: the encrypted archive is ~8.25 GiB and dead weight now.
+          rm -f "$aea"
+          test -f "$plain"
+          # Plain OS image pin: profile [root] os_image_sha256 (ipados-27.0.1-24A446).
+          test "$(shasum -a 256 "$plain" | awk '{print $1}')" = \
+            "8a12cdad43f8f0d33dadcf01a800a560222baf40c05f71374c460ba57ba3a739"
+          echo "OS image verified: $plain"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build the 32 MiB Data seed from the OS volume
+        working-directory: UniXNU
+        run: |
+          mount=.cache/firmware/target-volumes/os-mount
+          mkdir -p "$mount"
+          dmg=$(find out/ipsw -name '043-68950-668.dmg' -print -quit)
+          test -n "$dmg"
+          test -f "$dmg"
+          echo "OS image: $dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount" || true' EXIT
+          # prepare-owner-data-fixture.py pins the iPadOS 17.7.11 launchd
+          # (8cec9a3c...). The full plain-image sha256 was verified against the
+          # 24A446 profile pin in the previous step, which identifies this OS
+          # mount more strongly than the single-file pin; retarget the script's
+          # pin at this mount's launchd before running it.
+          launchd_sha=$(shasum -a 256 "$mount/sbin/launchd" | awk '{print $1}')
+          echo "OS mount sbin/launchd sha256: $launchd_sha"
+          if [ "$launchd_sha" != "8cec9a3c44a443b08e977ccc5d577850316ad428c575dc01f09b018dbd5b6a25" ]; then
+            python3 - "$launchd_sha" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path('scripts/prepare-owner-data-fixture.py')
+          text = p.read_text()
+          old = '8cec9a3c44a443b08e977ccc5d577850316ad428c575dc01f09b018dbd5b6a25'
+          assert old in text, 'prepare-owner-data-fixture.py launchd pin not found'
+          p.write_text(text.replace(old, sys.argv[1]))
+          print('prepare-owner-data-fixture.py launchd pin retargeted at the verified 24A446 mount')
+          PY
+          fi
+          python3 scripts/prepare-owner-data-fixture.py
+          hdiutil detach "$mount"
+          trap - EXIT
+          test -f build/owner-data-fixture/owner-data-32.cdr
+          test "$(stat -f %z build/owner-data-fixture/owner-data-32.cdr)" = "33554432"
+          test -f build/owner-data-fixture/seed.json
+          cat build/owner-data-fixture/seed.json
+          # Disk cleanup: the decrypted OS image (~9 GiB) is no longer needed.
+          rm -f "$dmg"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Initialise the DarwinBoot submodule (packed_ramdisk)
+        working-directory: UniXNU
+        # seed-data-grow.py and runtime.seed_uuid import
+        # drivers/DarwinBoot/Test/packed_ramdisk.py from the core checkout;
+        # the kernel job's plain checkout does not materialise submodules.
+        run: |
+          git submodule update --init --depth 1 drivers/DarwinBoot
+          test -f drivers/DarwinBoot/Test/packed_ramdisk.py
+
+      - name: Pack the Data seed and grow it to the 128 GiB userdata window
+        working-directory: UniXNU
+        env:
+          # 80 GiB container inside the 113657229312 B partition, leaving the
+          # 9382658048 B root image, 1 GiB log reserve, 4 MiB guard and the
+          # store header/bitmap. (--auto --userdata-bytes 113657229312 would
+          # compute 95 GiB but needs build/userdata-root/userdata-root.json,
+          # which this job does not produce; --gib is the deterministic form.)
+          DATA_SEED_GIB: "80"
+        run: |
+          python3 -c "from pathlib import Path; import sys; sys.path.insert(0, 'drivers/DarwinBoot/Test'); import packed_ramdisk; packed_ramdisk.pack(Path('build/owner-data-fixture/owner-data-32.cdr'), Path('build/owner-data-fixture/owner-data-32.dbr'))"
+          rm -f build/owner-data-fixture/owner-data-32.cdr
+          test -f build/owner-data-fixture/owner-data-32.dbr
+          python3 scripts/seed-data-grow.py --gib "$DATA_SEED_GIB" \
+            build/owner-data-fixture/owner-data-32.dbr \
+            build/owner-data-fixture/owner-data-$DATA_SEED_GIB.dbr \
+            | tee build/owner-data-fixture/grown.json
+          test -f "build/owner-data-fixture/owner-data-$DATA_SEED_GIB.dbr"
+          python3 - "$DATA_SEED_GIB" <<'PY'
+          import json, sys
+          from pathlib import Path
+          gib = int(sys.argv[1])
+          report = json.loads(Path('build/owner-data-fixture/grown.json').read_text())
+          assert report['gib'] == gib, report
+          assert report['container_bytes'] >= gib * 1024**3 - 64 * 1024**2, report
+          # Store window must fit the 128 GiB partition with root + reserve + guard.
+          userdata, root, reserve, guard = 113657229312, 9382658048, 1024 * 1024**2, 4 * 1024**2
+          assert report['container_bytes'] + root + reserve + guard < userdata, report
+          print(f"seed container {report['container_bytes']} B fits the {userdata} B partition with root image and reserve")
+          PY
+          ls -lh build/owner-data-fixture/
+          df -h "$GITHUB_WORKSPACE"
+
       - name: Bootstrap kernel and prelinked candidate
         working-directory: UniXNU
-        # The first link runs before the bring-up stub archive exists; compile
-        # the stub from the records it leaves and link again.
+        # CONFIG_XNU_BUILD_ARCHIVES is unset in bootstrap_defconfig, so this
+        # pass only produces the compile records and the prelinked candidate.
         run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          OSSEG=$(python3 -c "import tomllib;print(tomllib.load(open('../UniXNU-uke/board.toml','rb'))['board']['os_profile'])")
+          BOOTWORK="out/uke/$OSSEG/bootstrap"
+          FULLWORK="out/uke/$OSSEG/$STEM"
           ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-uke
-          if ! ./unixnu build kernel -D ../UniXNU-uke; then
-            python3 ../make-bringup-stub.py "$(ls -d out/uke/*/bootstrap/tree)"
-            ./unixnu build kernel -D ../UniXNU-uke
-          fi
-          work=$(ls -d out/uke/*/bootstrap)
-          tree=$work/tree
-          test -f "$work/kernel/kernel.macho"
-          test -f "$work/kernel/kernel.json"
-          mkdir -p "$tree/build/native-prelink"
-          cp "$work/kernel/kernel.macho" \
-             "$tree/build/native-prelink/native-owner-mobile-graphics-candidate.macho"
-          cp "$work/kernel/kernel.json" \
-             "$tree/build/native-prelink/native-owner-mobile-graphics-candidate.json"
-          cp "$work/kernel/kernel.macho" \
-             "$tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.macho"
-          cp "$work/kernel/kernel.json" \
-             "$tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.json"
-          rm -f "$work/kernel/kernel.macho" "$work/kernel/kernel.json"
-          ls -l "$tree/build/native-prelink/"
+          ./unixnu build kernel -D ../UniXNU-uke
+          test -f "$BOOTWORK/kernel/kernel.macho"
+          test -f "$BOOTWORK/kernel/kernel.json"
+          mkdir -p "$FULLWORK/tree/build/native-prelink"
+          cp "$BOOTWORK/kernel/kernel.macho" \
+             "$FULLWORK/tree/build/native-prelink/native-owner-mobile-graphics-candidate.macho"
+          cp "$BOOTWORK/kernel/kernel.json" \
+             "$FULLWORK/tree/build/native-prelink/native-owner-mobile-graphics-candidate.json"
+          cp "$BOOTWORK/kernel/kernel.macho" \
+             "$FULLWORK/tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.macho"
+          cp "$BOOTWORK/kernel/kernel.json" \
+             "$FULLWORK/tree/build/native-prelink/native-owner-ufs-cpu-desktop-v9-hid-init-candidate.json"
+          rm -f "$BOOTWORK/kernel/kernel.macho" "$BOOTWORK/kernel/kernel.json"
+          ls -l "$FULLWORK/tree/build/native-prelink/"
+
+      - name: Seed the display ABI observation cache
+        working-directory: UniXNU
+        # audit-mobile-graphics-legacy.py accepts the recorded runtime
+        # observation hash from its previous output when the GDB dump was
+        # pruned. The observation is of the unchanged iPad7,1 original class,
+        # not of the native uke kernel; uke pins the same kernelcache as sheng.
+        run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          OSSEG=$(python3 -c "import tomllib;print(tomllib.load(open('../UniXNU-uke/board.toml','rb'))['board']['os_profile'])")
+          WORKTREE="out/uke/$OSSEG/$STEM/tree"
+          mkdir -p "$WORKTREE/build/display-analysis"
+          WORKTREE="$WORKTREE" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path(os.environ['WORKTREE']) / 'build/display-analysis/mobile-graphics-legacy-abi.json'
+          if not p.exists():
+              p.write_text(json.dumps({'runtime_metadata_checkpoint_sha256': '3044c2beff552911605994c0dc7aa73182066cbb5aed0b396999ceeb5a96da2b'}) + '\n')
+          PY
+
+      - name: Stage the inputs the board archive list reads
+        working-directory: UniXNU
+        run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          OSSEG=$(python3 -c "import tomllib;print(tomllib.load(open('../UniXNU-uke/board.toml','rb'))['board']['os_profile'])")
+          workspace="out/uke/$OSSEG/$STEM/tree"
+          BUILDSEG=$(printf %s "$OSSEG" | sed 's/.*-//')
+          ( cd "$workspace" && python3 scripts/gen-touch-firmware.py )
+          mkdir -p "$workspace/.cache/firmware/kernelcache.macho"
+          # Pinned exact path (ipsw.py: out/ipsw/<build>/kernelcache.decompressed);
+          # no find/first-match against cache-restored copies.
+          source="out/ipsw/$BUILDSEG/kernelcache.decompressed"
+          test -f "$source"
+          echo "kernelcache (pinned): $source"
+          cp "$source" "$workspace/.cache/firmware/kernelcache.macho/kernelcache.release.ipad7.decompressed"
 
       - name: Report the Adreno 732 inputs
         working-directory: UniXNU-uke
@@ -268,42 +606,82 @@ jobs:
         working-directory: UniXNU
         # CONFIG_XNU_BUILD_ARCHIVES turns on the board archive list in
         # board.toml: corecrypto, ArmDTPlatform, ArmCpu, NativeAES with the
-        # recorded original bindings, the public storage headers, mockfs, PMGR,
-        # pthread and the legacy display. The bring-up subset keeps the ones
-        # whose inputs are reproducible here.
+        # recorded original bindings, the public storage headers, the NativeUfs
+        # bring-up transport, mockfs, PMGR, pthread and the legacy display.
+        # KERNEL-ONLY invocation (checker verdict): --data-ramdisk triggers
+        # bind_seed(kernel_build=True), rewriting .config UUID to the seed's.
+        # NEVER kernel+payload/all: enabled=false bypasses binding silently.
         run: |
-          config="${{ github.event.inputs.defconfig || 'uke-full_defconfig' }}"
-          ./unixnu defconfig "$config" -D ../UniXNU-uke
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          OSSEG=$(python3 -c "import tomllib;print(tomllib.load(open('../UniXNU-uke/board.toml','rb'))['board']['os_profile'])")
+          FULLWORK="out/uke/$OSSEG/$STEM"
+          # Cache-restore guard: exact-key restore may resurrect a prior
+          # bound kernel/.config; defconfig below rewrites .config fresh and
+          # bind_seed rebinds it, but do not trust a stale kernel/ dir.
+          rm -rf "$FULLWORK/kernel"
+          echo "cleared stale kernel dir: $FULLWORK/kernel"
+          ./unixnu defconfig "${{ github.event.inputs.defconfig || 'uke-full_defconfig' }}" -D ../UniXNU-uke
           ./unixnu status
-          if ! ./unixnu build kernel -D ../UniXNU-uke; then
-            python3 ../make-bringup-stub.py "$(ls -d out/uke/*/${config%_defconfig}/tree)"
-            ./unixnu build kernel -D ../UniXNU-uke
-          fi
+          ./unixnu build kernel -D ../UniXNU-uke --data-ramdisk build/owner-data-fixture/owner-data-80.dbr
+
+      - name: Assert seed UUID == kernel .config UUID (post-bind)
+        working-directory: UniXNU
+        env:
+          DEFCONFIG_NAME: ${{ inputs.defconfig }}
+        run: |
+          test -f build/owner-data-fixture/owner-data-80.dbr
+          python3 - <<'PY'
+          import os, re, sys, uuid
+          from pathlib import Path
+          sys.path.insert(0, 'drivers/DarwinBoot/Test')
+          import packed_ramdisk
+          seed = Path('build/owner-data-fixture/owner-data-80.dbr')
+          _, extents = packed_ramdisk.regions(seed.read_bytes())
+          ids = set()
+          for _, data in extents:
+              for at in range(0, len(data), 4096):
+                  block = data[at:at + 4096]
+                  if block[32:36] == b'APSB':
+                      ids.add(str(uuid.UUID(bytes=bytes(block[240:256]))).upper())
+          assert len(ids) == 1, f"{seed}: require exactly one APSB volume UUID, got {ids}"
+          seed_uuid = ids.pop()
+          import tomllib
+          board = tomllib.loads(Path('../UniXNU-uke/board.toml').read_text())
+          osseg = board['board']['os_profile']
+          stem = os.environ.get('DEFCONFIG_NAME', '').removesuffix('_defconfig')
+          cfg = Path('out/uke') / osseg / stem / '.config'
+          assert cfg.is_file(), f"expected bound config at {cfg}"
+          m = re.search(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID="([^"]+)"', cfg.read_text(), re.M)
+          assert m, f"no CONFIG_XNU_OWNER_DATA_VOLUME_UUID in {cfg}"
+          cfg_uuid = m.group(1).upper()
+          assert cfg_uuid == seed_uuid, f"seed UUID {seed_uuid} != .config UUID {cfg_uuid} ({cfg}) -- bind_seed did not run; kernel must be built kernel-ONLY with --data-ramdisk"
+          print(f"seed UUID == .config UUID post-bind: {seed_uuid} ({cfg})")
+          PY
 
       - name: Record the result
         working-directory: UniXNU
         if: always()
         run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          OSSEG=$(python3 -c "import tomllib;print(tomllib.load(open('../UniXNU-uke/board.toml','rb'))['board']['os_profile'])")
+          FULLWORK="out/uke/$OSSEG/$STEM"
           mkdir -p ../artifacts-full
-          work=$(ls -d out/uke/*/uke-full 2>/dev/null || true)
-          if [ -n "$work" ] && [ -f "$work/kernel/kernel.macho" ]; then
-            cp "$work/kernel/kernel.macho" ../artifacts-full/
-            cp "$work/kernel/kernel.json" ../artifacts-full/ 2>/dev/null || true
-            shasum -a 256 "$work/kernel/kernel.macho" | tee ../artifacts-full/kernel.macho.sha256
+          if [ -f "$FULLWORK/kernel/kernel.macho" ]; then
+            cp "$FULLWORK/kernel/kernel.macho" ../artifacts-full/
+            cp "$FULLWORK/kernel/kernel.json" ../artifacts-full/ 2>/dev/null || true
+            shasum -a 256 "$FULLWORK/kernel/kernel.macho" | tee ../artifacts-full/kernel.macho.sha256
           else
             echo "kernel.macho was not produced" | tee ../artifacts-full/MISSING.txt
           fi
-          if [ -n "$work" ]; then
-            cp -r "$work/logs" ../artifacts-full/logs 2>/dev/null || true
-            for report in build/native-aes/bindings.json build/storage-abi/headers.json \
-                          build/native-ufs/bindings.json build/native-ufs/compile.log \
-                          build/native-legacy-display/build-report.json; do
-              if [ -f "$work/tree/$report" ]; then
-                mkdir -p "../artifacts-full/$(dirname "$report")"
-                cp "$work/tree/$report" "../artifacts-full/$report"
-              fi
-            done
-          fi
+          cp -r "$FULLWORK/logs" ../artifacts-full/logs 2>/dev/null || true
+          for report in build/native-aes/bindings.json build/storage-abi/headers.json \
+                        build/native-ufs/bindings.json build/native-ufs/compile.log \
+                        build/native-legacy-display/build-report.json; do
+            if [ -f "$FULLWORK/tree/$report" ]; then
+              mkdir -p "../artifacts-full/$(dirname "$report")"
+              cp "$FULLWORK/tree/$report" "../artifacts-full/$report"
+            fi
+          done
           ls -l ../artifacts-full
 
       - name: Upload the full kernel
@@ -314,3 +692,243 @@ jobs:
           path: artifacts-full/
           if-no-files-found: warn
           retention-days: 14
+
+      # --- extension (post-kernel): trust bundle + payload + boot image (seed built pre-kernel above) ---
+      - name: Bundle the IPSW trust caches (Static + SystemTrustCache)
+        working-directory: UniXNU
+        run: |
+          ./unixnu ipsw fetch StaticTrustCache 'Cryptex1,SystemTrustCache' -D ../UniXNU-uke
+          static=$(find out/ipsw -name '043-68950-668.dmg.aea.trustcache' -print -quit)
+          system=$(find out/ipsw -name '043-69086-713.dmg.aea.trustcache' -print -quit)
+          test -n "$static"
+          test -n "$system"
+          # Member pins: UniXNU-uke board.toml [ipsw.sha256].
+          test "$(shasum -a 256 "$static" | awk '{print $1}')" = \
+            "dc3642e0b44bcb3912126b19770cffcf07b9fb40f7196df32d54bb54acc0550a"
+          test "$(shasum -a 256 "$system" | awk '{print $1}')" = \
+            "34d6186ffd6278b66ac06c9b86961ba3dd195bd120ce2b8278c0f89d48eda7db"
+          python3 scripts/bundle-ipsw-trust.py \
+            build/owner-data-fixture/trust.bundle "$static" "$system"
+          test "$(stat -f %z build/owner-data-fixture/trust.bundle)" = "88308"
+          # Expected bundle digest; also the [payload] trust_cache_sha256 allow-list.
+          test "$(shasum -a 256 build/owner-data-fixture/trust.bundle | awk '{print $1}')" = \
+            "dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf"
+          cat build/owner-data-fixture/trust.bundle.json
+
+      - name: Check out the uefi-uke firmware sources (bootimg resources)
+        # bootimg needs Resources/Configs/uke.toml ([uefi_fd] base/size),
+        # Resources/Scripts/mkbootimg.py and BootShim/BootShim.S from the
+        # Mu-Silicium tree. Pin matches the public FD build workflow.
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/uefi-uke
+          ref: 8044f8f1de532e00c96e29141e563f7d5020700d
+          path: uefi-uke
+
+      # January: default run 49445216301 (expires 2027-03-15, retention 90
+      # @ 8f680c7); December run 49439516422 expired 2026-12-29. Empty input
+      # falls back to the latest public SILICIUM_UEFI.fd artifact.
+      # Cross-repo download: secrets.UKE_PAT, NOT the repo-scoped GITHUB_TOKEN.
+      - name: Download SILICIUM_UEFI.fd (specified public run)
+        if: ${{ inputs.uefi_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          repository: Dev-Sak/uke-uefi-public
+          run-id: ${{ inputs.uefi_run_id }}
+          name: SILICIUM_UEFI.fd
+          github-token: ${{ secrets.UKE_PAT }}
+          path: fd-download
+
+      - name: Download SILICIUM_UEFI.fd (latest public run)
+        if: ${{ inputs.uefi_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          repository: Dev-Sak/uke-uefi-public
+          name: SILICIUM_UEFI.fd
+          github-token: ${{ secrets.UKE_PAT }}
+          path: fd-download
+
+      - name: Ensure TianoCompress (payload UEFI compression)
+        working-directory: UniXNU
+        # [payload] compression = "uefi" makes payload.py shell out to
+        # EDK II TianoCompress at <tree>/refer/edk2/BaseTools/Source/C/bin
+        # (scripts/unixnu/payload.py: basetools = ctx.tree /
+        # 'refer/edk2/BaseTools/Source/C/bin'). Mu_Basecore ships no
+        # prebuilt arm64 TianoCompress, so fetch the pinned edk2 feed
+        # (microsoft/mu_basecore cfb93724... in feeds.toml) and build
+        # BaseTools/Source/C unconditionally. `unixnu fetch edk2` clones
+        # into out/feeds/mu_basecore-<hash>/ without assembling the tree;
+        # the payload step's prepare() then symlinks that clone as
+        # <tree>/refer/edk2, so building in the clone lands the binary
+        # exactly where payload.py searches.
+        run: |
+          ./unixnu fetch edk2 -D ../UniXNU-uke
+          # Pinned Mu_Basecore commit from feeds.toml; fail loudly on drift.
+          expected_edk2=cfb93724a06ff86ff5ba971413368a7809ee42a5
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          work=$(ls -d out/uke/*/"$STEM")
+          test -d "$work"
+          test -n "$work"
+          edk2=""
+          for d in out/feeds/mu_basecore-* "$work/tree/refer/edk2"; do
+            [ -d "$d" ] || continue
+            [ "$(git -C "$d" rev-parse HEAD 2>/dev/null || true)" = "$expected_edk2" ] || continue
+            edk2=$d
+            break
+          done
+          if [ -z "$edk2" ]; then
+            echo "::error::no edk2 checkout at Mu_Basecore $expected_edk2 under out/feeds (run unixnu fetch edk2)"
+            exit 1
+          fi
+          test -d "$edk2/BaseTools/Source/C"
+          echo "edk2 feed: $edk2 at $expected_edk2"
+          bin=$edk2/BaseTools/Source/C/bin/TianoCompress
+          # Minimal compile first (proved on tablet ELF + UEFI round-trip;
+          # sources at Mu_Basecore cfb93724, sparse fetch). Avoid
+          # Common/TianoCompress.c (duplicate symbol); no _EFI_SOURCE /
+          # UEFI_COMPRESSION define; avoid upstream -Werror/-nostdlib.
+          # Full BaseTools/C make remains the fallback.
+          srcdir="$edk2/BaseTools/Source/C"
+          mkdir -p "$srcdir/bin"
+          echo "building minimal TianoCompress from $srcdir"
+          if ! ( cd "$srcdir" && clang -O2 -arch arm64 -fshort-wchar -fno-strict-aliasing \
+              -fno-delete-null-pointer-checks -Wno-deprecated-declarations \
+              -I. -IInclude -IInclude/Common -ICommon -ITianoCompress \
+              -I../../../MdePkg/Include/AArch64 \
+              -o bin/TianoCompress.minimal \
+              TianoCompress/TianoCompress.c Common/EfiCompress.c Common/Decompress.c \
+              Common/CommonLib.c Common/EfiUtilityMsgs.c Common/ParseInf.c ); then
+            echo "::warning::minimal TianoCompress compile failed; falling back to full BaseTools/C make"
+            rm -f "$bin"
+            make -C "$srcdir" -j$(sysctl -n hw.ncpu)
+          else
+            mv "$srcdir/bin/TianoCompress.minimal" "$bin"
+          fi
+          test -x "$bin"
+          info=$(file "$bin")
+          echo "TianoCompress: $info"
+          file "$bin" | grep -q 'Mach-O'
+          file "$bin" | grep -q 'arm64'
+          # When the kernel step already assembled <tree>/refer/edk2, the
+          # payload.py search path must resolve to the same built binary.
+          if [ -e "$work/tree/refer/edk2" ]; then
+            payload_bin=$work/tree/refer/edk2/BaseTools/Source/C/bin/TianoCompress
+            test -x "$payload_bin"
+            file "$payload_bin" | grep -q 'Mach-O'
+            file "$payload_bin" | grep -q 'arm64'
+            echo "TianoCompress visible at payload.py path: $payload_bin"
+          fi
+          # Round-trip assert (-e/-d --uefi, mirroring ramdisk.py usage).
+          tmp=$(mktemp -d)
+          python3 -c "import sys;sys.stdout.write('UniXNU TianoCompress round-trip\n'*512)" > "$tmp/in.txt"
+          "$bin" -e --uefi -q -o "$tmp/in.tc" "$tmp/in.txt"
+          "$bin" -d --uefi -q -o "$tmp/out.txt" "$tmp/in.tc"
+          cmp "$tmp/in.txt" "$tmp/out.txt"
+          echo "TianoCompress -e/-d --uefi round-trip OK"
+          echo "TianoCompress ready: $bin"
+
+      - name: Build payload (trust cache + grown Data seed + platform seed)
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        # PAYLOAD-ONLY invocation reusing the SAME seed+kernel bound above.
+        # Never fold into the kernel invocation (kernel+payload/all with
+        # payload.runtime enabled=false bypasses seed binding -- see header).
+        run: |
+          if [ -z "${UNIXNU_UNIQUE_CHIP_ID:-}" ]; then
+            echo "::error::repository secret UNIXNU_UNIQUE_CHIP_ID is empty"
+            exit 1
+          fi
+          case "$UNIXNU_UNIQUE_CHIP_ID" in
+            *[!0-9a-fA-F]*) echo "::error::UNIXNU_UNIQUE_CHIP_ID is not hex"; exit 1 ;;
+          esac
+          python3 -c 'import os;v=int(os.environ["UNIXNU_UNIQUE_CHIP_ID"],16);assert 0<v<1<<64'
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          work=$(ls -d out/uke/*/"$STEM")
+          test -d "$work"
+          test -n "$work"
+          test -f "$work/kernel/kernel.macho"
+          ./unixnu build payload -D ../UniXNU-uke \
+            --trust-cache build/owner-data-fixture/trust.bundle \
+            --data-ramdisk build/owner-data-fixture/owner-data-80.dbr \
+            --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID"
+          test -f "$work/payload/payload.img"
+          test -f "$work/payload/payload.uefi"
+          test -f "$work/payload/payload.json"
+          python3 - "$work" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          work = Path(sys.argv[1])
+          report = json.loads((work / 'payload/payload.json').read_text())
+          seed = Path('build/owner-data-fixture/owner-data-80.dbr')
+          kernel = work / 'kernel/kernel.macho'
+          sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+          assert report['trust_cache_sha256'] == \
+              'dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf', report
+          assert report['data_ramdisk_sha256'] == sha(seed), report
+          assert report['kernel_sha256'] == sha(kernel), report
+          print('payload.json: trust cache, Data seed and kernel hashes match their inputs')
+          PY
+          cat "$work/payload/payload.json"
+
+      - name: Pack boot image (downloaded FD + hardware.dtb, no ramdisk)
+        working-directory: UniXNU
+        run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          work=$(ls -d out/uke/*/"$STEM")
+          test -d "$work"
+          test -n "$work"
+          fd=$(find "$GITHUB_WORKSPACE/fd-download" -name 'SILICIUM_UEFI.fd' -print -quit)
+          test -n "$fd"
+          test -f "$fd"
+          # [uefi_fd] size in uefi-uke Resources/Configs/uke.toml is 0x300000;
+          # bootimg.py also enforces it against the config.
+          test "$(stat -f %z "$fd")" = "3145728"
+          # hardware.dtb is written by the payload step (compile_hardware).
+          test -f "$work/device-tree/hardware.dtb"
+          test -f ../uefi-uke/Resources/Configs/uke.toml
+          test -f ../uefi-uke/Resources/Scripts/mkbootimg.py
+          test -f ../uefi-uke/BootShim/BootShim.S
+          ./unixnu bootimg -D ../UniXNU-uke --uefi ../uefi-uke --fd "$fd" \
+            --dtb "$work/device-tree/hardware.dtb" --ramdisk none
+          test -f "$work/boot/boot.img"
+          test -f "$work/boot/boot.json"
+          python3 - "$work" "$fd" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          work, fd = Path(sys.argv[1]), Path(sys.argv[2])
+          report = json.loads((work / 'boot/boot.json').read_text())
+          assert report['fd_sha256'] == hashlib.sha256(fd.read_bytes()).hexdigest(), report
+          assert report.get('ramdisk_bytes') in (0, None), report
+          print(f"boot.json: FD {report['fd_sha256']} packed, {report['image_bytes']} B image")
+          PY
+          cat "$work/boot/boot.json"
+
+      - name: Stage boot artifacts
+        run: |
+          STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
+          work=$(ls -d UniXNU/out/uke/*/"$STEM")
+          test -d "$work"
+          test -n "$work"
+          mkdir -p boot-artifacts
+          cp "$work/boot/boot.img" boot-artifacts/
+          cp "$work/payload/payload.uefi" boot-artifacts/
+          cp "$work/kernel/kernel.macho" boot-artifacts/
+          cp "$work/payload/payload.json" boot-artifacts/
+          cp "$work/boot/boot.json" boot-artifacts/
+          cp UniXNU/build/owner-data-fixture/grown.json boot-artifacts/
+          cp UniXNU/build/owner-data-fixture/seed.json boot-artifacts/
+          (cd boot-artifacts && shasum -a 256 boot.img payload.uefi kernel.macho | tee SHA256SUMS)
+          ls -lh boot-artifacts/
+
+      - name: Upload boot image and payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-boot-full
+          path: boot-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+    # Job-level override (see header): delete `timeout-minutes: 240` from the
+    # base jobs.full definition so this trailing 360 key is the only one.
+    timeout-minutes: 360

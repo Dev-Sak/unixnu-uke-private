@@ -147,6 +147,10 @@ jobs:
           # XNU_EXTRA_LD_ARCHIVES, which carries the bring-up stub) when the
           # source corecrypto provider is on. Its archive is built in this pass.
           printf 'CONFIG_XNU_SOURCE_CORECRYPTO14=y\n' >> UniXNU-uke/configs/bootstrap_defconfig
+          # The fileset prelink rewrites the native chained fixups and needs the
+          # split-segment records: the board default defconfig sets this too.
+          printf 'CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y\n' >> UniXNU-uke/configs/bootstrap_defconfig
+          printf 'CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y\n' >> UniXNU-uke/configs/uke-full_defconfig
           # The local-only seeds (root policies, GPU and TA firmware) are
           # absent. Build the subset whose inputs are reproducible from the
           # pinned sources and keep the rest out of the kernel link; the

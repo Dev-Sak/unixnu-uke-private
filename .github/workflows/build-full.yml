@@ -198,6 +198,7 @@ jobs:
           void native_legacy_method_trace(void) {}
           void *source_corecrypto14_original(void) { return 0; }
           int source_corecrypto14_start_once(void) { return 0; }
+          __attribute__((section("__TEXT_EXEC,__fips_hmacs"), used)) const unsigned char bringup_fips_hmacs[32];
           ''')
           obj = out / 'BringUpStubs.o'
           arguments = record['arguments']

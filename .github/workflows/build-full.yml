@@ -171,6 +171,10 @@ jobs:
     env:
       HOST_COMPAT_CFLAGS: ''
       HOST_COMPAT_LIBS: ''
+      # Single source of truth for the grown seed filename consumers:
+      # producer, kernel --data-ramdisk, UUID assert and payload all
+      # template owner-data-${DATA_SEED_GIB}.dbr (default 80).
+      DATA_SEED_GIB: "80"
 
     steps:
       - name: Check out the device repository
@@ -327,17 +331,43 @@ jobs:
         # (1) 128 GiB tablet geometry: committed board.toml may carry a larger
         #     last_lba (0x3b147fa); force 0x1d497fa (extension preflight asserts
         #     the resulting 113657229312 B userdata window).
-        # (2) Strip root_policies + native-source-storage=1 as a pair: the
-        #     uke-userland bring-up uses NativeUfs unverified mode and produces
-        #     no VROOTB01 bundle; kernel preflight (root_policies.prepare) and
-        #     payload.py would otherwise demand a bundle that does not exist.
-        #     Restoring verified-root boot is the uke-full-plus path, out of scope.
+        # (2) Strip root_policies + native-source-storage=1 AS A PAIR --
+        #     verdict (A), from sources: SourceStorage.cpp:140 returns
+        #     immediately unless native-source-storage=1, and :158-159
+        #     PANICS if root policies load fails. So (C) arg-kept +
+        #     bundle-stripped is a guaranteed boot panic, and (B) both-kept
+        #     needs a VROOTB01 bundle this job cannot produce (kernel
+        #     preflight root_policies.prepare / payload.py reject a missing
+        #     bundle). Userland is unverified bring-up by design
+        #     (uke-userland_defconfig header: NativeUfs "adopt the running
+        #     controller", "without a verified-root policy bundle"), so
+        #     neither is wanted: with the arg stripped SourceStorage never
+        #     starts, and root/Data mount via the kept native-ufs-root=1 +
+        #     NativeUfs/RamBlock personalities (OWNER_DATA_MOUNT=y, UUID
+        #     aligned by bind_seed above). The deriver's native-source-
+        #     storage=1 expectation is the historical VERIFIED (full-plus /
+        #     ipados27) config, not the userland bring-up config; restoring
+        #     verified-root boot is the uke-full-plus path, out of scope.
         # (3) SSC/SSO assets: handled in the extension preflight (keep pinned
         #     bundle if present, strip ssc_assets otherwise) -- not here, so a
         #     cached bundle is not discarded before the kernel stage.
-        # (4) December light fix kept ONLY for the uke-full fallback: its
-        #     OWNER_* disables must NOT be applied to uke-userland_defconfig,
-        #     whose owner-cache/data mount is the point of the January run.
+        # (4) December light fix kept ONLY for the uke-full fallback: the
+        #     perl below is inside `if defconfig == uke-full_defconfig` and
+        #     targets ONLY UniXNU-uke/configs/uke-full_defconfig. It must
+        #     NEVER hit uke-userland/gpu-userland: unset OWNER_CACHE_MOUNT /
+        #     OWNER_CACHE_STARTUP / OWNER_UNION_SYSTEMOS gates OFF the whole
+        #     cache-prepare/union path -> SystemOS dyld cache/libSystem
+        #     invisible at / -> launchd fails. OWNER_DATA_MOUNT=y (with UUID
+        #     aligned by bind_seed) is likewise required on userland and is
+        #     NOT stripped. OWNER_BOOT_MANIFEST is left untouched on userland
+        #     (it ships unset; BRINGUP_OWNER_CACHE=y relaxes the manifest
+        #     requirement -- stripping must not substitute for that). The
+        #     shell assert after the if-block fails the run if any required
+        #     userland OWNER_* symbol is not =y. (Audit: the only other
+        #     defconfig perl is Extension preflight stripping
+        #     CONFIG_XNU_SOURCE_STORAGE=y over *_defconfig -- a no-op on
+        #     userland/gpu-userland/full/gpu, which carry no such line; only
+        #     uke_ipados27_defconfig, not a dispatch choice here, does.)
         # (5) ZAP pin rewrite (runner copy ONLY): our device-verified
         #     gen71100_zap.mbn sha256 27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee replaces the upstream
         #     board-author pin in board.toml [gpu.firmware_pins], and the
@@ -356,6 +386,16 @@ jobs:
           if [ "${{ inputs.defconfig }}" = "uke-full_defconfig" ]; then
             perl -pi -e 's/^CONFIG_XNU_OWNER_CACHE_MOUNT=y/# CONFIG_XNU_OWNER_CACHE_MOUNT is not set/; s/^CONFIG_XNU_OWNER_CACHE_STARTUP=y/# CONFIG_XNU_OWNER_CACHE_STARTUP is not set/; s/^CONFIG_XNU_OWNER_UNION_SYSTEMOS=y/# CONFIG_XNU_OWNER_UNION_SYSTEMOS is not set/; s/^CONFIG_XNU_OWNER_DATA_MOUNT=y/# CONFIG_XNU_OWNER_DATA_MOUNT is not set/; s/^CONFIG_XNU_OWNER_BOOT_MANIFEST=y/# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set/;' UniXNU-uke/configs/uke-full_defconfig
           fi
+          # Userland guard (deriver): OWNER cache/union/data path must stay =y.
+          case "${{ inputs.defconfig }}" in
+            uke-userland_defconfig|uke-gpu-userland_defconfig)
+              cfg="UniXNU-uke/configs/${{ inputs.defconfig }}"
+              for sym in CONFIG_XNU_BRINGUP_OWNER_CACHE CONFIG_XNU_OWNER_CACHE_MOUNT CONFIG_XNU_OWNER_CACHE_STARTUP CONFIG_XNU_OWNER_UNION_SYSTEMOS CONFIG_XNU_OWNER_DATA_MOUNT; do
+                grep -q "^${sym}=y" "$cfg" || { echo "::error::${sym}=y missing in $cfg -- OWNER cache-prepare/union path gated OFF (SystemOS dyld cache invisible -> launchd fails); refusing to build"; exit 1; }
+              done
+              echo "userland OWNER path intact in $cfg (BRINGUP_OWNER_CACHE/CACHE_MOUNT/CACHE_STARTUP/UNION_SYSTEMOS/DATA_MOUNT=y; BOOT_MANIFEST left to BRINGUP)"
+              ;;
+          esac
           python3 - <<'PY'
           import tomllib
           from pathlib import Path
@@ -403,6 +443,16 @@ jobs:
           if grep -q '^CONFIG_XNU_SOURCE_STORAGE=y' UniXNU-uke/configs/*_defconfig; then
             echo "::error::CONFIG_XNU_SOURCE_STORAGE=y still present in defconfigs"; exit 1
           fi
+          # Post-loop guard: the *_defconfig SOURCE_STORAGE strip above must
+          # not have touched the userland OWNER path (asserted in Bring-up).
+          case "${{ inputs.defconfig }}" in
+            uke-userland_defconfig|uke-gpu-userland_defconfig)
+              cfg="UniXNU-uke/configs/${{ inputs.defconfig }}"
+              for sym in CONFIG_XNU_BRINGUP_OWNER_CACHE CONFIG_XNU_OWNER_CACHE_MOUNT CONFIG_XNU_OWNER_CACHE_STARTUP CONFIG_XNU_OWNER_UNION_SYSTEMOS CONFIG_XNU_OWNER_DATA_MOUNT; do
+                grep -q "^${sym}=y" "$cfg" || { echo "::error::${sym}=y missing in $cfg after preflight strips -- OWNER path gated OFF; refusing to build"; exit 1; }
+              done
+              ;;
+          esac
           python3 - <<'PY'
           import tomllib
           from pathlib import Path
@@ -515,13 +565,12 @@ jobs:
 
       - name: Pack the Data seed and grow it to the 128 GiB userdata window
         working-directory: UniXNU
-        env:
-          # 80 GiB container inside the 113657229312 B partition, leaving the
-          # 9382658048 B root image, 1 GiB log reserve, 4 MiB guard and the
-          # store header/bitmap. (--auto --userdata-bytes 113657229312 would
-          # compute 95 GiB but needs build/userdata-root/userdata-root.json,
-          # which this job does not produce; --gib is the deterministic form.)
-          DATA_SEED_GIB: "80"
+        # DATA_SEED_GIB is job-level env (above): 80 GiB container inside
+        # the 113657229312 B partition, leaving the 9382658048 B root image,
+        # 1 GiB log reserve, 4 MiB guard and the store header/bitmap.
+        # (--auto --userdata-bytes 113657229312 would compute 95 GiB but
+        # needs build/userdata-root/userdata-root.json, which this job does
+        # not produce; --gib is the deterministic form.)
         run: |
           python3 -c "from pathlib import Path; import sys; sys.path.insert(0, 'drivers/DarwinBoot/Test'); import packed_ramdisk; packed_ramdisk.pack(Path('build/owner-data-fixture/owner-data-32.cdr'), Path('build/owner-data-fixture/owner-data-32.dbr'))"
           rm -f build/owner-data-fixture/owner-data-32.cdr
@@ -637,20 +686,20 @@ jobs:
           echo "cleared stale kernel dir: $FULLWORK/kernel"
           ./unixnu defconfig "${{ inputs.defconfig || 'uke-userland_defconfig' }}" -D ../UniXNU-uke
           ./unixnu status
-          ./unixnu build kernel -D ../UniXNU-uke --data-ramdisk build/owner-data-fixture/owner-data-80.dbr
+          ./unixnu build kernel -D ../UniXNU-uke --data-ramdisk "build/owner-data-fixture/owner-data-${DATA_SEED_GIB}.dbr"
 
       - name: Assert seed UUID == kernel .config UUID (post-bind)
         working-directory: UniXNU
         env:
           DEFCONFIG_NAME: ${{ inputs.defconfig }}
         run: |
-          test -f build/owner-data-fixture/owner-data-80.dbr
+          test -f "build/owner-data-fixture/owner-data-${DATA_SEED_GIB}.dbr"
           python3 - <<'PY'
           import os, re, sys, uuid
           from pathlib import Path
           sys.path.insert(0, 'drivers/DarwinBoot/Test')
           import packed_ramdisk
-          seed = Path('build/owner-data-fixture/owner-data-80.dbr')
+          seed = Path('build/owner-data-fixture') / f"owner-data-{os.environ['DATA_SEED_GIB']}.dbr"
           _, extents = packed_ramdisk.regions(seed.read_bytes())
           ids = set()
           for _, data in extents:
@@ -865,17 +914,17 @@ jobs:
           test -f "$work/kernel/kernel.macho"
           ./unixnu build payload -D ../UniXNU-uke \
             --trust-cache build/owner-data-fixture/trust.bundle \
-            --data-ramdisk build/owner-data-fixture/owner-data-80.dbr \
+            --data-ramdisk "build/owner-data-fixture/owner-data-${DATA_SEED_GIB}.dbr" \
             --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID"
           test -f "$work/payload/payload.img"
           test -f "$work/payload/payload.uefi"
           test -f "$work/payload/payload.json"
-          python3 - "$work" <<'PY'
+          python3 - "$work" "${DATA_SEED_GIB}" <<'PY'
           import hashlib, json, sys
           from pathlib import Path
           work = Path(sys.argv[1])
           report = json.loads((work / 'payload/payload.json').read_text())
-          seed = Path('build/owner-data-fixture/owner-data-80.dbr')
+          seed = Path('build/owner-data-fixture') / f"owner-data-{sys.argv[2]}.dbr"
           kernel = work / 'kernel/kernel.macho'
           sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
           assert report['trust_cache_sha256'] == \

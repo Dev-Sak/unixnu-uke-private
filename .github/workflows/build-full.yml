@@ -3,7 +3,7 @@
 # DO NOT DISPATCH IN DECEMBER (~171 billed macOS min left; this run needs
 # roughly 700-1200). Offline-assembled from build-full.yml (base) +
 # extend-build-full.yml (validated extension) + upload-gpu-secrets.sh
-# (36000-byte chunk scheme) + device board.toml. Not pushed/dispatched.
+# (35940-byte chunk scheme, see GPU note below) + device board.toml.
 #
 # What January changes vs the December light run (run 49438495723, 22m24s):
 #   * defconfig default uke-userland_defconfig (real UFS bring-up transport,
@@ -47,10 +47,15 @@
 #   UNIXNU_UNIQUE_CHIP_ID (payload.adt unique_chip_id=required)
 #   UKE_PAT (cross-repo PAT: FD artifact download from Dev-Sak/uke-uefi-public)
 #   UKE_GPU_FIRMWARE_B64_GEN71100_GMU_BIN_0..2, _SQE_FW_0..1, _ZAP_MBN_0
-#   UKE_GPU_FIRMWARE_META_<FILE>_COUNT / _SHA256 (emitted by the upload script)
+#   UKE_GPU_FIRMWARE_META_<FILE>_COUNT / _SHA256 (emitted by the upload script;
+#   _COUNT metas ARE asserted in the decode step, _SHA256 metas are
+#   INFORMATIONAL only -- the workflow's hardcoded pins are authoritative)
 #   Upload with: upload-gpu-secrets.sh --apply --repo Dev-Sak/unixnu-uke-private
-#   (the 36000-byte script, NOT upload-gpu-secrets-30k.sh: its SQE chunk
-#   count differs and its printed runner snippet is stale for 3 chunks).
+#   Applied with 35940-byte raw chunks -> 47920-byte secrets (NOT 36000/48000:
+#   the GitHub API rejects secret values >= 47964 bytes, probed; chunk counts
+#   GMU=3/SQE=2/ZAP=1 and %-3 concatenation are unchanged). NOT the
+#   upload-gpu-secrets-30k.sh scheme (its SQE chunk count differs and its
+#   printed runner snippet is stale for 3 chunks).
 #
 # ZAP PIN (resolved by runner override): OUR gen71100_zap.mbn sha256 is
 # 27c4017380dab833e57e5720505daa35049c2b68acce7380c5b75083bb7d84ee (device-verified on our unit), while the upstream board.toml /
@@ -200,7 +205,7 @@ jobs:
           path: |
             UniXNU/out
             UniXNU-uke/.cache
-          key: unixnu-full-${{ env.CACHE_SCHEMA }}-${{ steps.base.outputs.sha }}-${{ inputs.defconfig || 'uke-full_defconfig' }}-${{ hashFiles('UniXNU-uke/board.toml', 'UniXNU-uke/feeds.toml', 'UniXNU-uke/unixnu.lock', 'UniXNU-uke/configs/**', 'UniXNU-uke/scripts/**', 'UniXNU-uke/patches/**', 'UniXNU-uke/package/**', 'UniXNU-uke/drivers/**', 'UniXNU-uke/kits/**', 'UniXNU/patches/**', 'UniXNU-uke/.github/workflows/build-kernel.yml', 'workflow-src/.github/workflows/build-full.yml') }}
+          key: unixnu-full-${{ env.CACHE_SCHEMA }}-${{ steps.base.outputs.sha }}-${{ inputs.defconfig || 'uke-userland_defconfig' }}-${{ hashFiles('UniXNU-uke/board.toml', 'UniXNU-uke/feeds.toml', 'UniXNU-uke/unixnu.lock', 'UniXNU-uke/configs/**', 'UniXNU-uke/scripts/**', 'UniXNU-uke/patches/**', 'UniXNU-uke/package/**', 'UniXNU-uke/drivers/**', 'UniXNU-uke/kits/**', 'UniXNU/patches/**', 'UniXNU-uke/.github/workflows/build-kernel.yml', 'workflow-src/.github/workflows/build-full.yml') }}
 
       - name: Restore the GPU firmware
         if: inputs.defconfig == 'uke-userland_defconfig' || inputs.defconfig == 'uke-gpu_defconfig' || inputs.defconfig == 'uke-gpu-userland_defconfig'
@@ -211,7 +216,7 @@ jobs:
           restore-keys: uke-gpu-firmware-
 
       - name: Decode GPU firmware from chunked secrets
-        # Scheme per upload-gpu-secrets.sh (36000 B raw -> 48000 b64 chars/chunk):
+        # Scheme per upload-gpu-secrets.sh as applied (35940 B raw -> 47920 b64 chars/chunk; API rejects >= 47964 B):
         # GMU 80680 B x3 chunks, SQE 66036 B x2, ZAP 12088 B x1, plus META secrets.
         # Fails loudly and early if secrets are absent or pins disagree -- a
         # January run must not silently link weak empty GPU firmware.
@@ -620,7 +625,7 @@ jobs:
           # bind_seed rebinds it, but do not trust a stale kernel/ dir.
           rm -rf "$FULLWORK/kernel"
           echo "cleared stale kernel dir: $FULLWORK/kernel"
-          ./unixnu defconfig "${{ github.event.inputs.defconfig || 'uke-full_defconfig' }}" -D ../UniXNU-uke
+          ./unixnu defconfig "${{ inputs.defconfig || 'uke-userland_defconfig' }}" -D ../UniXNU-uke
           ./unixnu status
           ./unixnu build kernel -D ../UniXNU-uke --data-ramdisk build/owner-data-fixture/owner-data-80.dbr
 

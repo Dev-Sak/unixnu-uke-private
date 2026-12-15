@@ -339,3 +339,11 @@ Upstream revisions:
 - D31: QEMU: XNU execs after DarwinBoot handoff then panics in arm_init timer setup and parks at the panic screen (`__start+0xEC` wfe loop). Chase in progress: recover exact panic string (boot-progress redirect off), test timing workarounds.
 - D32: QEMU core-config A/B: single X4 13.94 s vs A520 38.17 s vs 3x A520 39.78 s -> single-X4 policy.
 - D33: disk reclaimed 3.2 GB of unused verification sandboxes (active agent dirs and NPU-related content untouched).
+
+## 19. Error/fix ledger continued 2 (2026-12-16)
+
+- E34: NativeUfs bring-up compile crashed clang-24 (+assertions) twice; crash header truncated by warnings. Workaround: bounded retry matrix (-O1/-O0, -w, sanitizers off) + filtered crash capture + 3-tier attempts; retry implemented (708a49d), capture improved (pending).
+- E35: QEMU runs kept dying on tablet-specific steps: devauth pack pin mismatch (fixed by guarding staging), hardcoded `out/uke` work paths while QEMU board is qemu-armvirt (fixed by BOARDNAME derivation, 827d571), then BOARDNAME path relative to wrong cwd (fixed 728111a with ../UniXNU-uke inside UniXNU steps + test -f).
+- D36: QEMU serial console blocked: kernel lacks PL011_UART driver (pe_serial.c:940 panic 'Unable to find serial device driver'); DT node already correct; needs kernel build knob (pending).
+- D37: QEMU panic parked at __start+0xEC wfe loop; timer_call assert during arm_init under TCG (chase in progress).
+- D38: hardware run 49635230543 failed at archive-13 clang crash (E34) -> cascade ld undefined boot-stage family.

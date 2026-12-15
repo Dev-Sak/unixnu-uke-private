@@ -389,6 +389,14 @@ jobs:
           # Userland guard (deriver): OWNER cache/union/data path must stay =y.
           case "${{ inputs.defconfig }}" in
             uke-userland_defconfig|uke-gpu-userland_defconfig)
+              # NativeUfs unverified root publication gate (NativeUfs.cpp:2048
+              # parses native-ufs-allow-unverified; :2251 publication returns
+              # false without it, :1828/:1836 helpers refuse). Board args do
+              # not carry it, so append it after native-ufs-root=1 for the
+              # userland path ONLY. Absent for uke-full fallback: irrelevant
+              # there (kernel-only reduced build, no owner-cache/data mount).
+              perl -pi -e 's/^([[:space:]]*"native-ufs-root=1",\n)/$1  "native-ufs-allow-unverified=1",\n/' UniXNU-uke/board.toml
+              test "$(grep -c '"native-ufs-allow-unverified=1"' UniXNU-uke/board.toml)" = "1" || { echo "::error::native-ufs-allow-unverified=1 must appear exactly once in board.toml kernel_args for userland"; exit 1; }
               cfg="UniXNU-uke/configs/${{ inputs.defconfig }}"
               for sym in CONFIG_XNU_BRINGUP_OWNER_CACHE CONFIG_XNU_OWNER_CACHE_MOUNT CONFIG_XNU_OWNER_CACHE_STARTUP CONFIG_XNU_OWNER_UNION_SYSTEMOS CONFIG_XNU_OWNER_DATA_MOUNT; do
                 grep -q "^${sym}=y" "$cfg" || { echo "::error::${sym}=y missing in $cfg -- OWNER cache-prepare/union path gated OFF (SystemOS dyld cache invisible -> launchd fails); refusing to build"; exit 1; }

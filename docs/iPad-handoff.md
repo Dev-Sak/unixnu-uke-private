@@ -352,3 +352,14 @@ Upstream revisions:
 - D40: with the preemption-scale workaround arm_init runs; next known stop is the fileset-unmapped panic of a prelink
   candidate (expected until a fully-built QEMU-target kernel is used). CPU DT nodes need `cluster-type` (else
   "Unexpected cluster type"). QEMU serial needs PL011_UART compiled into the kernel (pe_serial.c:940).
+
+## 20. Ledger continued 3 (2026-12-16 late night)
+
+- E41: [kernel.prelink] extra_args --fileset-reference pointed at refer/apple-fileset-reference/<sha>.macho which nothing stages, and emit_prelink reads it unconditionally (--allow-missing only tolerates missing symbols). FIX: strip the pair from the runner board copy (76a14b6), then fix the perl that corrupted the TOML array (673462e; inline tomllib check added).
+- E42: legacy display force-load mystery: archives 01-19 build, main pass still misses boot-stage trio; kernel.log tail has no force_load lines but make does not echo the link; diagnostics added (LINK ENV echo, config key dumps, patch-marker count) to discriminate H1-H3 at f767760.
+- E43: concurrency group cancelled the hardware run when a QEMU dispatch started (8m11s, no verdict). FIX: group includes inputs.defconfig + cancel-in-progress false (2ec1b0f).
+- E44: athdeps clone from kernel.org flaked exit 128 -> retry + actions/cache of Ath12kWifi deps keyed on source-lock (in progress).
+- E45: QEMU PL011 post-check asserted the bootstrap merged config while the append went to uke-qemu_defconfig -> append PL011 to bootstrap too (in progress).
+- D46: QEMU TCG run reached XNU pmap_bootstrap; then fileset-unmapped panic (prelink candidate) - fixed only by a fully built QEMU-target kernel.
+- D47: probe pipeline dry-run PASS end-to-end: 989B args, payload 2c4f0c80..., boot.img c966eed2..., vendor_boot 52f1afb0... (verify-against PASS).
+- D48: QEMU ESP boots the real menu; core A/B measured single X4 13.94s vs A520 38-40s.

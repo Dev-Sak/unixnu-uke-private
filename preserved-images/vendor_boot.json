@@ -1,0 +1,12 @@
+{
+  "ramdisk_bytes": 30427981,
+  "ramdisk_address": 16777216,
+  "dtb_offset": 30433280,
+  "table_offset": 32321536,
+  "bootconfig_offset": 32325632,
+  "vbmeta_offset": 32329728,
+  "image_sha256": "1e1415d30b6ede931fe3a89ac91adcbe0bd44e39b61423b4ade2266bda64e254",
+  "image_bytes": 100663296,
+  "stock_sha256": "090400f0979383ce556646fa96963c867964c8a5e877da49c2024e1529c7fd09",
+  "stock": "stock-vendor_boot.img"
+}

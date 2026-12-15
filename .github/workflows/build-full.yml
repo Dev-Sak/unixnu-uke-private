@@ -415,8 +415,8 @@ jobs:
           total = (u['last_lba'] - u['first_lba'] + 1) * u['lba_bytes']
           assert total == 113657229312, total
           assert 'root_policies' not in board['payload'], board['payload'].keys()
-          assert 'native-source-storage=1' not in board['payload']['kernel_args']
-          assert 'native-ufs-root=1' in board['payload']['kernel_args']
+          assert 'native-source-storage=1' not in board['payload']['kernel_args'], "native-source-storage=1 must be stripped for bring-up (pairing verdict A)"
+          assert 'native-ufs-root=1' in board['payload']['kernel_args'], "native-ufs-root=1 must be present in kernel_args"
           import hashlib, json, os
           if os.environ.get('DEFCONFIG_NAME') in ('uke-userland_defconfig', 'uke-gpu-userland_defconfig'):
               assert board['payload']['kernel_args'].count('native-ufs-allow-unverified=1') == 1, \
@@ -431,9 +431,9 @@ jobs:
               decoded = Path('UniXNU-uke/.cache/firmware/uke-gpu') / name
               assert decoded.is_file(), decoded
               assert hashlib.sha256(decoded.read_bytes()).hexdigest() == want, name
-          assert inputs['firmware']['zap']['sha256'] == ours['gen71100_zap.mbn']
-          assert inputs['firmware']['gmu']['sha256'] == ours['gen71100_gmu.bin']
-          assert inputs['firmware']['sqe']['sha256'] == ours['gen71100_sqe.fw']
+          assert inputs['firmware']['zap']['sha256'] == ours['gen71100_zap.mbn'], "GPU pin mismatch vs ours (zap inputs.json)"
+          assert inputs['firmware']['gmu']['sha256'] == ours['gen71100_gmu.bin'], "GPU pin mismatch vs ours (gmu inputs.json)"
+          assert inputs['firmware']['sqe']['sha256'] == ours['gen71100_sqe.fw'], "GPU pin mismatch vs ours (sqe inputs.json)"
           print(f"board overrides OK: userdata {total} B, root_policies/native-source-storage stripped, native-ufs-root kept; GPU pins == ours incl. decoded ZAP = {ours['gen71100_zap.mbn'][:8]}...")
           PY
       # --- seed FIRST (checker verdict): build final Data seed before any kernel defconfig ---
@@ -472,7 +472,7 @@ jobs:
           # Geometry/root-policy asserts live in Bring-up overrides (above);
           # here only the payload seed requirement is re-checked.
           board = tomllib.loads(Path('UniXNU-uke/board.toml').read_text())
-          assert board['payload']['adt']['unique_chip_id'] == 'required'
+          assert board['payload']['adt']['unique_chip_id'] == 'required', "unique_chip_id must == 'required'"
           print("payload.adt unique_chip_id=required OK (geometry asserted in Bring-up overrides)")
           PY
           if [ -z "${UNIXNU_UNIQUE_CHIP_ID:-}" ]; then
@@ -919,7 +919,7 @@ jobs:
           case "$UNIXNU_UNIQUE_CHIP_ID" in
             *[!0-9a-fA-F]*) echo "::error::UNIXNU_UNIQUE_CHIP_ID is not hex"; exit 1 ;;
           esac
-          python3 -c 'import os;v=int(os.environ["UNIXNU_UNIQUE_CHIP_ID"],16);assert 0<v<1<<64'
+          python3 -c 'import os;v=int(os.environ["UNIXNU_UNIQUE_CHIP_ID"],16);assert 0<v<1<<64,"chip-id must be nonzero u64"'
           STEM=$(printf %s "${{ inputs.defconfig }}" | sed 's/_defconfig$//')
           work=$(ls -d out/uke/*/"$STEM")
           test -d "$work"

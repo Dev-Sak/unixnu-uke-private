@@ -76,6 +76,16 @@
 # uke-userland_defconfig), and with [payload.runtime] enabled=false the
 # payload silently embeds the mismatched seed -> RamBlock strcmp ENOENT ->
 # panic("offline scratch Data mount failed") pre-launchd.
+# ADT CLARIFICATION (inspector + chair correction): ADT /chosen
+# root-matching is 2F8E6EED-68D5-4261-B8A3-12571BAA2DD4 -- the OS ROOT
+# volume UUID, CORRECT for root mount. Neither the seed UUID (2101BCB0...)
+# nor the kernel-compiled UUID (292E72B9...) appears in the ADT in any
+# encoding (unique-chip-id is present as 8 B, chip-id = 0x207). Do NOT
+# change ADT root-matching to the seed UUID: that would break OS root
+# matching. The panicking mismatch is ONLY kernel-compiled
+# CONFIG_XNU_OWNER_DATA_VOLUME_UUID vs seed APSB UUID inside RamBlock;
+# the seed-first bind below is therefore the complete fix, and the ADT
+# root-matching stays 2F8E6EED... (no ADT edits in this workflow).
 # CHOSEN (option A, implemented below): (1) build/link the final Data seed
 # FIRST (fixture UUID is random via hdiutil, cannot be forced), (2) defconfig,
 # (3) kernel-ONLY build with --data-ramdisk SEED (bind_seed kernel_build=True

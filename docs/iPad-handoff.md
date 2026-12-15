@@ -120,8 +120,8 @@ workflow sha `20b5888c…`, 1018 lines): **9 CLEAN** (verifiers A/B + hunters 1,
 
 ## 6. CURRENT BUILD STATE (Linux track, the only active one)
 
-- Fork: `Dev-Sak/UniXNU-uke` (public), main tip **0ee9319**, workflow
-  `.github/workflows/linux-kernel.yml` sha256 **20b5888c568c5282e226eaf95a3659663fcdcae8cfa3243b6f60b0c664edb493**, 1018 lines.
+- Fork: `Dev-Sak/UniXNU-uke` (public), main tip **728111a** (2026-12-15T20:19:36Z), workflow
+  `.github/workflows/linux-kernel.yml` sha256 **b0ae0c6e13f878a3fe454182c3241007544e01ca255429d791cb3b09b453fd1f**, 1588 lines.
 - Council final: CLEAN threshold met - 9 CLEAN / 5 UNCLEAN-with-missing-evidence / 0 counter-evidence (tally in §4).
 - Dispatch **FIRED**: run **49582706286** https://github.com/Dev-Sak/UniXNU-uke/actions/runs/49582706286
   (workflow display name `linux-kernel-attempt`, input `defconfig=uke-userland_defconfig`) at 2026-12-15T15:57Z; watcher armed.
@@ -158,7 +158,7 @@ Artifact storage quota on saksham-991 is FULL (~84 GB from other repos) → deli
 - vendor_boot.img 100,663,296 B `41506c754abc460b82f3a923b47edd6d0839b1799ce7a45c242547a884868169` (payload embedded, `--verify-against` PASS)
 
 Other local state:
-- `~/uke-work/assemble-final.sh` sha256 **a0b6a75fc95d8178d43708e417cc7f34a3cc8bf1157909499745948fd6bc69b1** (branch-mode retrieval, applied patch; REPO=saksham-991/unixnu-uke-private).
+- `~/uke-work/assemble-final.sh` sha256 **ecbe1321c95d8178d43708e417cc7f34a3cc8bf1157909499745948fd6bc69b1** (branch-mode retrieval, applied patch; REPO=saksham-991/unixnu-uke-private).
 - `~/uke-work/rollback/` 8 stock images + MANIFEST.sha256 (8/8 OK) + restore-stock.sh.
 - `~/uke-work/fd-check/SILICIUM_UEFI.fd` = 809a52a0… (January); `fd-out/…` = 879e32fb… (December).
 - `~/uke-work/stock-vendor_boot.img` 090400f0…; `part1-check/trust.bundle` dc655bcb…; `part1-check/owner-data-80.dbr` 8c12ae5b…/2101BCB0… (December seed - NOT reusable for January).
@@ -322,7 +322,7 @@ Upstream revisions:
   - UART node for XNU console in the QEMU ADT: work in progress.
 - Toolchain cache: restore/save split with if: always(), prefix chowned to runner, completeness-guarded restore, expanded key inputs (tip 4e79f17+).
 - Kernel push delivery hardened: immutable orphan branch linux-kernel-attempt-<run>-<attempt> + moving pointer, manifest from actual delivered set, kernel.json<->kernel.macho pairing check, post-push ls-remote confirm (tip 4792510).
-- assemble-final.sh branch-mode retrieval applied and tested end-to-end (sha a0b6a75f...): clone branch, optional kernel.macho, verify-against vendor_boot pack byte-identical (41506c75...).
+- assemble-final.sh branch-mode retrieval applied and tested end-to-end (sha ecbe1321...): clone branch, optional kernel.macho, verify-against vendor_boot pack byte-identical (41506c75...).
 - Local verified set (December-kernel stand-in) in ~/uke-work/verified-january: boot.img c966eed2..., payload.uefi a5b61e62..., vendor_boot.img 41506c75....
 - ldid deployed: ~/uke-work/ldid sha cfdc5e74... (signs Mach-O, CDHash cross-verified).
 - Firmware-only NGPUADD2 addon verified: gpuaddon.bin 148552 B sha 065a9cfd... (3 BT firmware entries).
@@ -345,5 +345,10 @@ Upstream revisions:
 - E34: NativeUfs bring-up compile crashed clang-24 (+assertions) twice; crash header truncated by warnings. Workaround: bounded retry matrix (-O1/-O0, -w, sanitizers off) + filtered crash capture + 3-tier attempts; retry implemented (708a49d), capture improved (pending).
 - E35: QEMU runs kept dying on tablet-specific steps: devauth pack pin mismatch (fixed by guarding staging), hardcoded `out/uke` work paths while QEMU board is qemu-armvirt (fixed by BOARDNAME derivation, 827d571), then BOARDNAME path relative to wrong cwd (fixed 728111a with ../UniXNU-uke inside UniXNU steps + test -f).
 - D36: QEMU serial console blocked: kernel lacks PL011_UART driver (pe_serial.c:940 panic 'Unable to find serial device driver'); DT node already correct; needs kernel build knob (pending).
-- D37: QEMU panic parked at __start+0xEC wfe loop; timer_call assert during arm_init under TCG (chase in progress).
+- D37: QEMU panic in arm_init under TCG = 5 ms preemption-disable hygiene timeout firing inside kprintf (recovered via RSP:
+  "preemption disable timeout exceeded: 5.320 ms => 5.0 ms"). WORKAROUND: `ml-timeout-sched-preemption-scale=1000` (5 s).
 - D38: hardware run 49635230543 failed at archive-13 clang crash (E34) -> cascade ld undefined boot-stage family.
+- D39: hardware run 49640132698 dispatched 2026-12-15T20:29:55Z on tip 728111a - IN PROGRESS at last check.
+- D40: with the preemption-scale workaround arm_init runs; next known stop is the fileset-unmapped panic of a prelink
+  candidate (expected until a fully-built QEMU-target kernel is used). CPU DT nodes need `cluster-type` (else
+  "Unexpected cluster type"). QEMU serial needs PL011_UART compiled into the kernel (pe_serial.c:940).

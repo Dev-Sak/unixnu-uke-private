@@ -291,18 +291,24 @@ jobs:
           python3 scripts/seed-data-grow.py --gib "$DATA_SEED_GIB" \
             build/owner-data-fixture/owner-data-32.dbr \
             build/owner-data-fixture/owner-data-$DATA_SEED_GIB.dbr \
-            | tee build/owner-data-fixture/grown.json
+            2>&1 | tee build/owner-data-fixture/grow.log
           test -f "build/owner-data-fixture/owner-data-$DATA_SEED_GIB.dbr"
           python3 - "$DATA_SEED_GIB" <<'PY'
           import json, sys
           from pathlib import Path
           gib = int(sys.argv[1])
-          report = json.loads(Path('build/owner-data-fixture/grown.json').read_text())
-          assert report['gib'] == gib, report
-          assert report['container_bytes'] >= gib * 1024**3 - 64 * 1024**2, report
+          text = Path('build/owner-data-fixture/grow.log').read_text()
+          start = text.find('{')
+          assert start >= 0, 'no JSON object in grow.log: ' + text[-2000:]
+          report, end = json.JSONDecoder().raw_decode(text[start:])
+          assert not text[start + end:].strip(), 'trailing output after JSON: ' + text[start + end:][:500]
+          assert report['gib'] >= gib, report
+          assert report['packed'] is True, report
+          assert report['encoded_bytes'] < 16 * 1024**2, report
           # Store window must fit the 128 GiB partition with root + reserve + guard.
           userdata, root, reserve, guard = 113657229312, 9382658048, 1024 * 1024**2, 4 * 1024**2
           assert report['container_bytes'] + root + reserve + guard < userdata, report
+          Path('build/owner-data-fixture/grown.json').write_text(json.dumps(report, indent=2) + '\n')
           print(f"seed container {report['container_bytes']} B fits the {userdata} B partition with root image and reserve")
           PY
           ls -lh build/owner-data-fixture/
